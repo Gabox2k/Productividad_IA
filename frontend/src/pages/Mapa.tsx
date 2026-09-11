@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { AlertaProximidad } from "../components/AlertaProximidad"
+import { ModoSeguimiento } from "../components/ModoSeguimiento"
 import { EstadoBadge, SeverityBadge } from "../components/SeverityBadge"
 import { ReportMap, type MapPoint } from "../components/ReportMap"
 import { useAuth } from "../context/AuthContext"
@@ -57,6 +58,20 @@ export function Mapa() {
     }
   }
 
+  if (usuario?.rol === "trabajador") {
+    return (
+      <ModoSeguimiento
+        reportes={reportes}
+        usuarioId={usuario.id}
+        ubicacion={ubicacion}
+        errorUbicacion={errorUbicacion}
+        cargando={cargando}
+        error={error}
+        onCambio={cargar}
+      />
+    )
+  }
+
   const pendientes = reportes.filter((r) => r.estado === "pendiente").length
 
   const puntos: MapPoint[] = reportes.map((r) => ({
@@ -94,9 +109,7 @@ export function Mapa() {
     <div className="flex h-full flex-col">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-neutral-900">
-            {usuario?.rol === "trabajador" ? "Reportes a Reparar" : "Mapa de Reportes"}
-          </h1>
+          <h1 className="text-3xl font-bold text-neutral-900">Mapa de Reportes</h1>
           <p className="mt-1 text-neutral-500">{pendientes} bache(s) pendiente(s) de {reportes.length} reportados en total.</p>
         </div>
       </div>

@@ -4,7 +4,7 @@ const path = require("path")
 const fs = require("fs")
 const crypto = require("crypto")
 const { analizarBache } = require("../services/bacheService")
-const { geocodificarDireccion, direccionDesdeCoordenadas } = require("../services/geoService")
+const { geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta } = require("../services/geoService")
 const reportesRepo = require("../db/reportesRepo")
 const { requireAuth, requireStaff } = require("../middleware/auth")
 
@@ -13,9 +13,33 @@ const router = express.Router()
 const VIDEO_EXTS = /\.(mp4|mov|mkv|webm|avi|flv|wmv)$/i
 const IMAGE_EXTS = /\.(jpe?g|png|webp|gif|bmp)$/i
 const UPLOADS_DIR = path.resolve(__dirname, "../uploads_baches")
+// Ruta absoluta (antes era la cadena relativa "actualizar/", que multer
+// resolvía contra el cwd del proceso: si el servidor se arrancaba desde otro
+// directorio, la carpeta terminaba en un lugar distinto al esperado).
+const TEMP_DIR = path.resolve(__dirname, "../actualizar")
+
+function borrarSiExiste(rutaArchivo) {
+  try {
+    if (rutaArchivo && fs.existsSync(rutaArchivo)) fs.unlinkSync(rutaArchivo)
+  } catch (err) {
+    console.error("No se pudo borrar el archivo temporal:", err)
+  }
+}
+
+// Nada debería persistir en TEMP_DIR entre arranques del servidor: es
+// almacenamiento transitorio durante el análisis de un único reporte. Si hay
+// algo ahí al iniciar, es basura de una subida que se interrumpió antes de
+// poder autolimpiarse (crash, reinicio manual durante el análisis, etc.).
+function limpiarTemporalesHuerfanos() {
+  if (!fs.existsSync(TEMP_DIR)) return
+  for (const nombre of fs.readdirSync(TEMP_DIR)) {
+    borrarSiExiste(path.join(TEMP_DIR, nombre))
+  }
+}
+limpiarTemporalesHuerfanos()
 
 const upload = multer({
-  dest: "actualizar/",
+  dest: TEMP_DIR,
   limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
   fileFilter(req, file, cb) {
     const ext = path.extname(file.originalname || "")
@@ -27,14 +51,6 @@ const upload = multer({
   },
 })
 const uploadArchivo = upload.single("archivo")
-
-function borrarSiExiste(rutaArchivo) {
-  try {
-    if (rutaArchivo && fs.existsSync(rutaArchivo)) fs.unlinkSync(rutaArchivo)
-  } catch (err) {
-    console.error("No se pudo borrar el archivo temporal:", err)
-  }
-}
 
 function shapeReporte(row) {
   return {
@@ -55,6 +71,8 @@ function shapeReporte(row) {
     archivo_tipo: row.archivo_tipo,
     creado_en: row.creado_en,
     reparado_en: row.reparado_en,
+    en_progreso_por: row.en_progreso_por ?? null,
+    en_progreso_hasta: row.en_progreso_hasta ?? null,
     ...(row.usuario_nombre ? { usuario_nombre: row.usuario_nombre, usuario_email: row.usuario_email } : {}),
   }
 }
@@ -157,6 +175,30 @@ router.get("/baches/direccion-actual", requireAuth, async (req, res) => {
   }
 })
 
+// Ruta óptima para el personal de mantenimiento hacia un bache: solo
+// admin/trabajador la necesitan para su flujo de reparación.
+router.get("/baches/ruta", requireStaff, async (req, res) => {
+  const origenLat = parseFloat(req.query.origenLat)
+  const origenLon = parseFloat(req.query.origenLon)
+  const destinoLat = parseFloat(req.query.destinoLat)
+  const destinoLon = parseFloat(req.query.destinoLon)
+
+  if ([origenLat, origenLon, destinoLat, destinoLon].some(Number.isNaN)) {
+    return res.status(400).json({ error: "Coordenadas de origen o destino inválidas." })
+  }
+
+  try {
+    const ruta = await obtenerRuta({ lat: origenLat, lon: origenLon }, { lat: destinoLat, lon: destinoLon })
+    if (!ruta) {
+      return res.status(422).json({ error: "No se encontró una ruta hacia ese bache." })
+    }
+    res.json(ruta)
+  } catch (err) {
+    console.error("Error en /api/baches/ruta:", err)
+    res.status(502).json({ error: "No se pudo calcular la ruta." })
+  }
+})
+
 // Mapa en vivo: cualquier usuario autenticado puede ver los reportes de
 // todos (para detectar baches cercanos mientras se mueve), pero sin el
 // nombre/email del vecino que los cargó, a diferencia de /baches/todos.
@@ -173,6 +215,24 @@ router.get("/baches/mis-reportes", requireAuth, (req, res) => {
 router.get("/baches/todos", requireStaff, (req, res) => {
   const reportes = reportesRepo.listarTodos()
   res.json(reportes.map(shapeReporte))
+})
+
+// Reclama (o renueva) un bache como "en progreso" para el modo seguimiento:
+// mientras el reclamo esté vigente, otros trabajadores no lo ven como
+// candidato. El trabajador lo renueva periódicamente mientras lo tiene como
+// objetivo; si deja de renovarlo (cerró la pestaña, cambió de bache), expira
+// solo y vuelve a estar disponible para cualquiera.
+router.post("/baches/:id/reclamar", requireStaff, (req, res) => {
+  const reporte = reportesRepo.reclamar(req.params.id, req.usuario.id)
+  if (!reporte) {
+    return res.status(409).json({ error: "Otro trabajador ya está atendiendo este bache." })
+  }
+  res.json(shapeReporte(reporte))
+})
+
+router.post("/baches/:id/liberar", requireStaff, (req, res) => {
+  reportesRepo.liberar(req.params.id, req.usuario.id)
+  res.json({ ok: true })
 })
 
 router.patch("/baches/:id/reparado", requireStaff, (req, res) => {

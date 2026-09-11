@@ -1,4 +1,5 @@
-import type { Estado, Reporte, Rol, Usuario, UsuarioAdmin } from "../types"
+import type { Estado, Reporte, Rol, Ruta, Usuario, UsuarioAdmin } from "../types"
+import type { Coordenadas } from "../utils/distancia"
 
 const TOKEN_KEY = "token"
 
@@ -113,6 +114,24 @@ export const api = {
     return pedido<{ id: number; estado: Estado }>(`/api/baches/${id}/rechazar-reparacion`, {
       method: "PATCH",
     })
+  },
+
+  reclamarBache(id: number) {
+    return pedido<Reporte>(`/api/baches/${id}/reclamar`, { method: "POST" })
+  },
+
+  liberarBache(id: number) {
+    return pedido<{ ok: boolean }>(`/api/baches/${id}/liberar`, { method: "POST" })
+  },
+
+  ruta(origen: Coordenadas, destino: Coordenadas) {
+    const params = new URLSearchParams({
+      origenLat: String(origen.lat),
+      origenLon: String(origen.lon),
+      destinoLat: String(destino.lat),
+      destinoLon: String(destino.lon),
+    })
+    return pedido<Ruta>(`/api/baches/ruta?${params}`)
   },
 
   usuarios() {

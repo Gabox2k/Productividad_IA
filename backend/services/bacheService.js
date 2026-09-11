@@ -4,13 +4,15 @@ const { execFile: execFileCb } = require("child_process")
 const fs = require("fs")
 const path = require("path")
 const sharp = require("sharp")
+const ffmpegStatic = require("ffmpeg-static")
 
 const execFile = promisify(execFileCb)
 const FRAMES_DIR = path.resolve(__dirname, "../frames_baches")
-const TEMP_DIR = path.resolve(__dirname, "../actualizar")
 const OLLAMA_URL = "http://localhost:11434/api/chat"
 const MODEL_NAME = "llava"
-const FFMPEG = "C:\\Users\\sforz\\OneDrive\\Escritorio\\Tesis\\ffmpeg-8.1.1\\ffmpeg-8.1.1\\ffmpeg-8.1.1-essentials_build\\bin\\ffmpeg.exe"
+// ffmpeg-static bundla un binario portable (no depende de que esté instalado
+// ni en el PATH de la máquina). FFMPEG_PATH permite pisarlo si hace falta.
+const FFMPEG = process.env.FFMPEG_PATH || ffmpegStatic
 
 async function imageToBase64(filePath) {
   // Ollama/llava no soporta todos los formatos de imagen (ej. WEBP), por lo

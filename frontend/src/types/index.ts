@@ -32,6 +32,14 @@ export interface Reporte {
   archivo_tipo: "imagen" | "video"
   creado_en: string
   reparado_en: string | null
+  en_progreso_por: number | null
+  en_progreso_hasta: string | null
   usuario_nombre?: string
   usuario_email?: string
+}
+
+export interface Ruta {
+  distancia_metros: number
+  duracion_segundos: number
+  coordenadas: [number, number][]
 }

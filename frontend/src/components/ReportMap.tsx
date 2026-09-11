@@ -1,6 +1,6 @@
 import L from "leaflet"
 import { useEffect, useMemo, useRef, type ReactNode } from "react"
-import { CircleMarker, MapContainer, Popup, TileLayer, useMap } from "react-leaflet"
+import { CircleMarker, MapContainer, Polyline, Popup, TileLayer, useMap } from "react-leaflet"
 import type { Coordenadas } from "../utils/distancia"
 
 export interface MapPoint {
@@ -9,6 +9,9 @@ export interface MapPoint {
   lon: number
   color?: string
   popup?: ReactNode
+  // Bache objetivo del modo seguimiento del trabajador: se dibuja más grande
+  // para distinguirlo del resto de los puntos en el mapa.
+  destacado?: boolean
 }
 
 const ASUNCION: [number, number] = [-25.2637, -57.5759]
@@ -57,10 +60,12 @@ export function ReportMap({
   puntos,
   miUbicacion,
   centrarEnMiUbicacion,
+  ruta,
 }: {
   puntos: MapPoint[]
   miUbicacion?: Coordenadas | null
   centrarEnMiUbicacion?: boolean
+  ruta?: [number, number][]
 }) {
   const coords = useMemo<[number, number][]>(() => puntos.map((p) => [p.lat, p.lon]), [puntos])
 
@@ -71,12 +76,20 @@ export function ReportMap({
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
       <AjustarVista puntos={coords} miUbicacion={miUbicacion} centrarEnMiUbicacion={centrarEnMiUbicacion} />
+      {ruta && ruta.length > 1 && (
+        <Polyline positions={ruta} pathOptions={{ color: COLOR_MI_UBICACION, weight: 5, opacity: 0.75 }} />
+      )}
       {puntos.map((p) => (
         <CircleMarker
           key={p.id}
           center={[p.lat, p.lon]}
-          radius={9}
-          pathOptions={{ color: p.color || COLOR_DEFAULT, fillColor: p.color || COLOR_DEFAULT, fillOpacity: 0.8, weight: 2 }}
+          radius={p.destacado ? 14 : 9}
+          pathOptions={{
+            color: p.color || COLOR_DEFAULT,
+            fillColor: p.color || COLOR_DEFAULT,
+            fillOpacity: 0.8,
+            weight: p.destacado ? 4 : 2,
+          }}
         >
           {p.popup && <Popup minWidth={220}>{p.popup}</Popup>}
         </CircleMarker>

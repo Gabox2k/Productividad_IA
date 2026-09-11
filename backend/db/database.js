@@ -68,4 +68,15 @@ if (esquemaUsuarios && !esquemaUsuarios.sql.includes("trabajador")) {
   db.pragma("foreign_keys = ON")
 }
 
+// Migración: reclamo temporal de "en progreso" para el modo seguimiento del
+// trabajador (evita que dos trabajadores apunten al mismo bache a la vez).
+// Son columnas nuevas y nulleables, no hace falta recrear la tabla.
+const columnasReportes = db.prepare("PRAGMA table_info(reportes_baches)").all().map((c) => c.name)
+if (!columnasReportes.includes("en_progreso_por")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN en_progreso_por INTEGER")
+}
+if (!columnasReportes.includes("en_progreso_hasta")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN en_progreso_hasta TEXT")
+}
+
 module.exports = db
