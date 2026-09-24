@@ -52,6 +52,38 @@ const upload = multer({
 })
 const uploadArchivo = upload.single("archivo")
 
+// La constancia de una reparación es siempre una foto: un video no aporta
+// nada acá y evita subidas de 50MB desde el celular del trabajador en la
+// calle.
+const uploadFotoReparacion = multer({
+  dest: TEMP_DIR,
+  limits: { fileSize: 15 * 1024 * 1024 }, // 15MB
+  fileFilter(req, file, cb) {
+    const ext = path.extname(file.originalname || "")
+    if (IMAGE_EXTS.test(ext) || (file.mimetype || "").startsWith("image/")) {
+      cb(null, true)
+    } else {
+      cb(new Error("La evidencia de la reparación tiene que ser una foto."))
+    }
+  },
+}).single("foto")
+
+// La cámara del celular a veces manda el archivo sin nombre útil ("blob",
+// "image"), así que si no hay extensión se deduce del tipo MIME: sin ella,
+// express.static serviría la foto sin Content-Type y el navegador no la
+// mostraría.
+function extensionDe(archivo) {
+  const ext = path.extname(archivo.originalname || "")
+  if (ext) return ext
+  const subtipo = (archivo.mimetype || "").split("/")[1]
+  return subtipo ? `.${subtipo.replace("jpeg", "jpg")}` : ".jpg"
+}
+
+// Cuánto texto se le pide al trabajador sobre lo que usó: suficiente para que
+// no pueda despachar el campo con "ok", pero sin convertirlo en un informe.
+const MIN_MATERIALES = 5
+const MAX_MATERIALES = 500
+
 function shapeReporte(row) {
   return {
     id: row.id,
@@ -71,9 +103,13 @@ function shapeReporte(row) {
     archivo_tipo: row.archivo_tipo,
     creado_en: row.creado_en,
     reparado_en: row.reparado_en,
+    reparado_por: row.reparado_por ?? null,
+    reparacion_foto_url: row.reparacion_foto_path ? `/archivos-baches/${row.reparacion_foto_path}` : null,
+    reparacion_materiales: row.reparacion_materiales ?? null,
     en_progreso_por: row.en_progreso_por ?? null,
     en_progreso_hasta: row.en_progreso_hasta ?? null,
     ...(row.usuario_nombre ? { usuario_nombre: row.usuario_nombre, usuario_email: row.usuario_email } : {}),
+    ...(row.reparado_por_nombre ? { reparado_por_nombre: row.reparado_por_nombre } : {}),
   }
 }
 
@@ -235,13 +271,76 @@ router.post("/baches/:id/liberar", requireStaff, (req, res) => {
   res.json({ ok: true })
 })
 
+// Cierre de un bache. El trabajador tiene que dejar constancia obligatoria de
+// su trabajo (foto del bache ya reparado + qué materiales usó); el admin
+// conserva el marcado directo de un clic, porque su rol es de supervisión y a
+// veces cierra reportes que no reparó él.
 router.patch("/baches/:id/reparado", requireStaff, (req, res) => {
-  const reporte = reportesRepo.marcarReparado(req.params.id)
+  uploadFotoReparacion(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const mensaje = uploadErr.code === "LIMIT_FILE_SIZE"
+        ? "La foto es demasiado grande (máximo 15MB)."
+        : uploadErr.message || "No se pudo subir la foto de la reparación."
+      return res.status(400).json({ error: mensaje })
+    }
+
+    const foto = req.file
+    try {
+      await procesarReparacion(req, res, foto)
+    } catch (err) {
+      console.error(`Error en /api/baches/${req.params.id}/reparado:`, err)
+      borrarSiExiste(foto?.path)
+      res.status(500).json({ error: "No se pudo registrar la reparación." })
+    }
+  })
+})
+
+async function procesarReparacion(req, res, foto) {
+  const esTrabajador = req.usuario.rol === "trabajador"
+  // `req.body` queda sin definir cuando el pedido no trae cuerpo (el marcado
+  // de un clic del admin): ni multer ni express.json() lo inicializan si no
+  // hay Content-Type que les corresponda.
+  const materiales = (req.body?.materiales || "").trim()
+
+  if (esTrabajador && !foto) {
+    return res.status(400).json({ error: "Tenés que adjuntar una foto del bache ya reparado." })
+  }
+  if (esTrabajador && materiales.length < MIN_MATERIALES) {
+    borrarSiExiste(foto?.path)
+    return res.status(400).json({
+      error: "Describí brevemente los materiales y elementos que usaste en la reparación.",
+    })
+  }
+  if (materiales.length > MAX_MATERIALES) {
+    borrarSiExiste(foto?.path)
+    return res.status(400).json({ error: `La descripción no puede superar los ${MAX_MATERIALES} caracteres.` })
+  }
+
+  if (!reportesRepo.buscarPorId(req.params.id)) {
+    borrarSiExiste(foto?.path)
+    return res.status(404).json({ error: "Reporte no encontrado." })
+  }
+
+  let fotoPersistida = null
+  if (foto) {
+    if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true })
+    fotoPersistida = `${crypto.randomUUID()}${extensionDe(foto)}`
+    // Copiar + borrar en vez de rename, por el mismo bloqueo de OneDrive que
+    // en la carga del reporte.
+    fs.copyFileSync(path.resolve(foto.path), path.join(UPLOADS_DIR, fotoPersistida))
+    borrarSiExiste(foto.path)
+  }
+
+  const reporte = reportesRepo.marcarReparado(req.params.id, {
+    usuario_id: req.usuario.id,
+    foto_path: fotoPersistida,
+    materiales: materiales || null,
+  })
   if (!reporte) {
     return res.status(404).json({ error: "Reporte no encontrado." })
   }
-  res.json({ id: reporte.id, estado: reporte.estado, reparado_en: reporte.reparado_en })
-})
+  res.json(shapeReporte(reporte))
+}
 
 // Cualquier vecino puede desmentir una reparación marcada por el admin: el
 // reporte vuelve a "pendiente" para que se repare de verdad.

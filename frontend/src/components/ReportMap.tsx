@@ -1,5 +1,5 @@
 import L from "leaflet"
-import { useEffect, useMemo, useRef, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react"
 import { CircleMarker, MapContainer, Polyline, Popup, TileLayer, useMap } from "react-leaflet"
 import type { Coordenadas } from "../utils/distancia"
 
@@ -14,18 +14,44 @@ export interface MapPoint {
   destacado?: boolean
 }
 
+// Bache al que hay que llevar el mapa. Cada click arma un objeto nuevo aunque
+// sea el mismo bache: así volver a tocarlo devuelve el mapa ahí después de
+// que el usuario lo movió a mano.
+export interface EnfoqueMapa {
+  id: string | number
+  lat: number
+  lon: number
+}
+
 const ASUNCION: [number, number] = [-25.2637, -57.5759]
+// Zoom de calle: se entra viendo la cuadra, no la ciudad entera.
+const ZOOM_MI_UBICACION = 16
+// Al saltar a un bache puntual se entra más cerca todavía, pero sin alejar el
+// mapa si el usuario ya estaba mirando de más cerca.
+const ZOOM_ENFOQUE = 17
 const COLOR_DEFAULT = "#f59e0b"
 const COLOR_MI_UBICACION = "#2563eb"
+const ESTILO_MI_UBICACION = { color: "#ffffff", fillColor: COLOR_MI_UBICACION, fillOpacity: 1, weight: 3 }
+
+function estiloDe(punto: MapPoint) {
+  return {
+    color: punto.color || COLOR_DEFAULT,
+    fillColor: punto.color || COLOR_DEFAULT,
+    fillOpacity: 0.8,
+    weight: punto.destacado ? 4 : 2,
+  }
+}
 
 function AjustarVista({
   puntos,
   miUbicacion,
   centrarEnMiUbicacion,
+  errorUbicacion,
 }: {
   puntos: [number, number][]
   miUbicacion?: Coordenadas | null
   centrarEnMiUbicacion?: boolean
+  errorUbicacion?: string | null
 }) {
   const mapa = useMap()
   const yaAjustado = useRef(false)
@@ -34,10 +60,18 @@ function AjustarVista({
     if (yaAjustado.current) return
 
     if (centrarEnMiUbicacion && miUbicacion) {
-      mapa.setView([miUbicacion.lat, miUbicacion.lon], 16)
+      mapa.setView([miUbicacion.lat, miUbicacion.lon], ZOOM_MI_UBICACION)
       yaAjustado.current = true
       return
     }
+
+    // El GPS tarda unos segundos en responder y los reportes casi siempre
+    // llegan antes. Sin esta espera, el encuadre de abajo se haría con los
+    // puntos solos (mostrando medio mundo si hay un reporte lejano), daría la
+    // vista por ajustada, y el mapa ya nunca se movería a la posición del
+    // usuario cuando por fin llegara. Si la ubicación falla o la deniegan,
+    // errorUbicacion corta la espera y se cae al encuadre de los reportes.
+    if (centrarEnMiUbicacion && !errorUbicacion) return
 
     const todos: [number, number][] = miUbicacion ? [...puntos, [miUbicacion.lat, miUbicacion.lon]] : puntos
     if (todos.length === 0) return
@@ -51,7 +85,52 @@ function AjustarVista({
     // El ajuste solo debe ocurrir una vez, al llegar los primeros datos: si
     // corriera en cada actualización (polling, GPS en vivo), el mapa
     // saltaría solo mientras el usuario lo está mirando o navegando.
-  }, [mapa, puntos, miUbicacion, centrarEnMiUbicacion])
+  }, [mapa, puntos, miUbicacion, centrarEnMiUbicacion, errorUbicacion])
+
+  return null
+}
+
+// Lleva el mapa al bache que se tocó en la lista lateral.
+function EnfocarPunto({
+  enfoque,
+  marcadores,
+}: {
+  enfoque?: EnfoqueMapa | null
+  marcadores: RefObject<Map<string | number, L.CircleMarker>>
+}) {
+  const mapa = useMap()
+  // `undefined` = este mapa todavía no corrió el efecto ni una vez.
+  const ultimoAplicado = useRef<EnfoqueMapa | null | undefined>(undefined)
+
+  useEffect(() => {
+    // En el primer render de cada mapa manda el encuadre inicial de
+    // AjustarVista: se toma el enfoque que haya como ya aplicado y no se
+    // vuela a ningún lado. Sin esto, un mapa que se vuelve a montar (el del
+    // trabajador se remonta al cambiar de bache objetivo) saltaría al último
+    // bache tocado en vez de quedarse en la posición del trabajador.
+    //
+    // Se compara contra el último enfoque aplicado en lugar de contar
+    // montajes porque StrictMode corre este efecto dos veces seguidas en
+    // desarrollo, y un simple "ya me monté" daría el vuelo por bueno en la
+    // segunda corrida.
+    if (ultimoAplicado.current === undefined) {
+      ultimoAplicado.current = enfoque ?? null
+      return
+    }
+    if (!enfoque || enfoque === ultimoAplicado.current) return
+    ultimoAplicado.current = enfoque
+
+    const marcador = marcadores.current.get(enfoque.id)
+    // El popup se abre recién al terminar el vuelo: si se abriera antes, su
+    // autoPan tironearía del mapa contra la animación.
+    const abrirPopup = () => marcador?.openPopup()
+    mapa.once("moveend", abrirPopup)
+    mapa.flyTo([enfoque.lat, enfoque.lon], Math.max(mapa.getZoom(), ZOOM_ENFOQUE), { duration: 0.8 })
+
+    return () => {
+      mapa.off("moveend", abrirPopup)
+    }
+  }, [mapa, enfoque, marcadores])
 
   return null
 }
@@ -60,14 +139,50 @@ export function ReportMap({
   puntos,
   miUbicacion,
   centrarEnMiUbicacion,
+  // Solo para saber cuándo dejar de esperar al GPS: si no llegó la ubicación
+  // pero tampoco hay error, todavía puede llegar.
+  errorUbicacion,
+  enfoque,
   ruta,
 }: {
   puntos: MapPoint[]
   miUbicacion?: Coordenadas | null
   centrarEnMiUbicacion?: boolean
+  errorUbicacion?: string | null
+  enfoque?: EnfoqueMapa | null
   ruta?: [number, number][]
 }) {
   const coords = useMemo<[number, number][]>(() => puntos.map((p) => [p.lat, p.lon]), [puntos])
+  const marcadores = useRef(new Map<string | number, L.CircleMarker>())
+
+  // react-leaflet compara `center` y `pathOptions` por referencia: si cambian,
+  // le pega un setLatLng/setStyle al marcador de Leaflet. Como los padres
+  // rearman la lista de puntos en cada render (polling, GPS), pasarle
+  // `center={[p.lat, p.lon]}` directo significaba reposicionar todos los
+  // marcadores en cada render aunque ninguno se hubiera movido.
+  //
+  // Eso no era solo trabajo al pedo: setLatLng dispara el evento "move" de
+  // Leaflet, que reacomoda el popup abierto del marcador. Si justo había uno
+  // abriéndose o cerrándose, Leaflet entraba a _adjustPan con el mapa del
+  // popup ya en null y tiraba un TypeError que se llevaba puesta toda la app
+  // (pantalla en blanco). Manteniendo las referencias estables mientras las
+  // coordenadas y el estilo no cambien, Leaflet solo se toca cuando de verdad
+  // cambió algo.
+  const firma = puntos.map((p) => `${p.id}:${p.lat}:${p.lon}:${p.color ?? ""}:${p.destacado ? 1 : 0}`).join("|")
+  const centros = useMemo(
+    () => new Map(puntos.map((p) => [p.id, [p.lat, p.lon] as [number, number]])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [firma]
+  )
+  const estilos = useMemo(
+    () => new Map(puntos.map((p) => [p.id, estiloDe(p)])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [firma]
+  )
+  const centroMiUbicacion = useMemo<[number, number] | null>(
+    () => (miUbicacion ? [miUbicacion.lat, miUbicacion.lon] : null),
+    [miUbicacion?.lat, miUbicacion?.lon]
+  )
 
   return (
     <MapContainer center={ASUNCION} zoom={12} className="h-full w-full">
@@ -75,31 +190,32 @@ export function ReportMap({
         attribution="&copy; OpenStreetMap contributors"
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
-      <AjustarVista puntos={coords} miUbicacion={miUbicacion} centrarEnMiUbicacion={centrarEnMiUbicacion} />
+      <AjustarVista
+        puntos={coords}
+        miUbicacion={miUbicacion}
+        centrarEnMiUbicacion={centrarEnMiUbicacion}
+        errorUbicacion={errorUbicacion}
+      />
+      <EnfocarPunto enfoque={enfoque} marcadores={marcadores} />
       {ruta && ruta.length > 1 && (
         <Polyline positions={ruta} pathOptions={{ color: COLOR_MI_UBICACION, weight: 5, opacity: 0.75 }} />
       )}
       {puntos.map((p) => (
         <CircleMarker
           key={p.id}
-          center={[p.lat, p.lon]}
-          radius={p.destacado ? 14 : 9}
-          pathOptions={{
-            color: p.color || COLOR_DEFAULT,
-            fillColor: p.color || COLOR_DEFAULT,
-            fillOpacity: 0.8,
-            weight: p.destacado ? 4 : 2,
+          ref={(marcador) => {
+            if (marcador) marcadores.current.set(p.id, marcador)
+            else marcadores.current.delete(p.id)
           }}
+          center={centros.get(p.id) ?? [p.lat, p.lon]}
+          radius={p.destacado ? 14 : 9}
+          pathOptions={estilos.get(p.id) ?? estiloDe(p)}
         >
           {p.popup && <Popup minWidth={220}>{p.popup}</Popup>}
         </CircleMarker>
       ))}
-      {miUbicacion && (
-        <CircleMarker
-          center={[miUbicacion.lat, miUbicacion.lon]}
-          radius={8}
-          pathOptions={{ color: "#ffffff", fillColor: COLOR_MI_UBICACION, fillOpacity: 1, weight: 3 }}
-        >
+      {centroMiUbicacion && (
+        <CircleMarker center={centroMiUbicacion} radius={8} pathOptions={ESTILO_MI_UBICACION}>
           <Popup minWidth={120}>Tu ubicación</Popup>
         </CircleMarker>
       )}

@@ -34,9 +34,11 @@ function listarPorUsuario(usuario_id) {
 function listarTodos() {
   return db
     .prepare(`
-      SELECT r.*, u.nombre AS usuario_nombre, u.email AS usuario_email
+      SELECT r.*, u.nombre AS usuario_nombre, u.email AS usuario_email,
+             t.nombre AS reparado_por_nombre
       FROM reportes_baches r
       JOIN usuarios u ON u.id = r.usuario_id
+      LEFT JOIN usuarios t ON t.id = r.reparado_por
       ORDER BY r.creado_en DESC
     `)
     .all()
@@ -49,11 +51,36 @@ function listarPublicos() {
   return db.prepare("SELECT * FROM reportes_baches ORDER BY creado_en DESC").all()
 }
 
-function marcarReparado(id) {
-  const info = db
-    .prepare("UPDATE reportes_baches SET estado = 'reparado', reparado_en = datetime('now') WHERE id = ?")
-    .run(id)
-  if (info.changes === 0) return null
+// Marca el bache como reparado y guarda la constancia de la reparación (foto
+// del bache reparado, materiales usados y quién la cargó). Además libera el
+// reclamo de "en progreso": el bache ya no está en la cola de nadie.
+function marcarReparado(id, { usuario_id = null, foto_path = null, materiales = null } = {}) {
+  const actual = buscarPorId(id)
+  if (!actual) return null
+
+  // La constancia y su autor viajan juntos. Si este marcado no trae evidencia
+  // (el de un clic del admin, que no la tiene como obligatoria) y ya había
+  // una cargada, se conserva entera: de lo contrario el admin borraría el
+  // trabajo del trabajador o quedaría figurando como quien lo hizo.
+  const conservar = !foto_path && !materiales && (actual.reparacion_foto_path || actual.reparacion_materiales)
+
+  db.prepare(`
+    UPDATE reportes_baches
+    SET estado = 'reparado',
+        reparado_en = datetime('now'),
+        reparado_por = @reparado_por,
+        reparacion_foto_path = @foto_path,
+        reparacion_materiales = @materiales,
+        en_progreso_por = NULL,
+        en_progreso_hasta = NULL
+    WHERE id = @id
+  `).run({
+    id,
+    reparado_por: conservar ? actual.reparado_por : usuario_id,
+    foto_path: conservar ? actual.reparacion_foto_path : foto_path,
+    materiales: conservar ? actual.reparacion_materiales : materiales,
+  })
+
   return buscarPorId(id)
 }
 

@@ -39,7 +39,10 @@ db.exec(`
     recomendacion         TEXT,
     estado                TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente','reparado')),
     creado_en             TEXT NOT NULL DEFAULT (datetime('now')),
-    reparado_en           TEXT
+    reparado_en           TEXT,
+    reparado_por          INTEGER REFERENCES usuarios(id),
+    reparacion_foto_path  TEXT,
+    reparacion_materiales TEXT
   );
 
   CREATE INDEX IF NOT EXISTS idx_reportes_usuario ON reportes_baches(usuario_id);
@@ -77,6 +80,20 @@ if (!columnasReportes.includes("en_progreso_por")) {
 }
 if (!columnasReportes.includes("en_progreso_hasta")) {
   db.exec("ALTER TABLE reportes_baches ADD COLUMN en_progreso_hasta TEXT")
+}
+
+// Migración: constancia de la reparación (quién la hizo, foto del bache ya
+// reparado y qué materiales usó). Obligatoria para el trabajador desde el
+// modo seguimiento; nulleable porque los reportes reparados antes de esta
+// versión no la tienen.
+if (!columnasReportes.includes("reparado_por")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN reparado_por INTEGER REFERENCES usuarios(id)")
+}
+if (!columnasReportes.includes("reparacion_foto_path")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN reparacion_foto_path TEXT")
+}
+if (!columnasReportes.includes("reparacion_materiales")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN reparacion_materiales TEXT")
 }
 
 module.exports = db

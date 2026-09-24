@@ -97,7 +97,14 @@ export function MapaEnVivo() {
 
       <div className="grid flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
         <div className="min-h-[420px] overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-          {!cargando && <ReportMap puntos={puntos} miUbicacion={ubicacion} centrarEnMiUbicacion />}
+          {!cargando && (
+            <ReportMap
+              puntos={puntos}
+              miUbicacion={ubicacion}
+              centrarEnMiUbicacion
+              errorUbicacion={errorUbicacion}
+            />
+          )}
         </div>
 
         <div className="flex flex-col gap-4 overflow-y-auto">
@@ -110,7 +117,7 @@ export function MapaEnVivo() {
                 {reparadosPorConfirmar.map((r) => (
                   <div key={`${r.id}-${tick}`}>
                     <p className="mb-2 text-sm text-neutral-900">{r.direccion}</p>
-                    <ConfirmarReparacion id={r.id} onCambio={refrescarTrasConfirmacion} />
+                    <ConfirmarReparacion reporte={r} onCambio={refrescarTrasConfirmacion} />
                   </div>
                 ))}
               </div>

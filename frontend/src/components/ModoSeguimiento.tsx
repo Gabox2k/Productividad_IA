@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import { api } from "../services/api"
 import type { Reporte, Ruta } from "../types"
 import { distanciaMetros, type Coordenadas } from "../utils/distancia"
-import { ReportMap, type MapPoint } from "./ReportMap"
+import { FinalizarReparacion } from "./FinalizarReparacion"
+import { ReportMap, type EnfoqueMapa, type MapPoint } from "./ReportMap"
 import { SeverityBadge } from "./SeverityBadge"
 
 // No recalcular la ruta en cada actualización de GPS (llega cada pocos
@@ -69,7 +70,14 @@ export function ModoSeguimiento({
 }) {
   const [ruta, setRuta] = useState<Ruta | null>(null)
   const [errorRuta, setErrorRuta] = useState<string | null>(null)
-  const [marcando, setMarcando] = useState(false)
+  // Bache sobre el que está cargando la constancia de reparación. Se guarda
+  // el reporte entero y no solo un booleano: el polling y el GPS pueden
+  // cambiar el objetivo mientras el formulario está abierto, y la
+  // reparación tiene que registrarse contra el bache que el trabajador
+  // realmente reparó.
+  const [reparando, setReparando] = useState<Reporte | null>(null)
+  // Bache que se tocó en el panel lateral para ubicarlo en el mapa.
+  const [enfoque, setEnfoque] = useState<EnfoqueMapa | null>(null)
   const ultimaRuteada = useRef<{ lat: number; lon: number; bacheId: number; ts: number } | null>(null)
 
   // Los que otro trabajador ya tiene reclamados (con reclamo vigente) no
@@ -146,18 +154,10 @@ export function ModoSeguimiento({
     }
   }, [ubicacion, bacheObjetivo])
 
-  async function marcarReparado() {
-    if (!bacheObjetivo) return
-    setMarcando(true)
-    try {
-      await api.marcarReparado(bacheObjetivo.id)
-      setRuta(null)
-      onCambio()
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "No se pudo marcar como reparado.")
-    } finally {
-      setMarcando(false)
-    }
+  function reparacionRegistrada() {
+    setReparando(null)
+    setRuta(null)
+    onCambio()
   }
 
   const puntos: MapPoint[] = reportes.map((r) => ({
@@ -166,10 +166,25 @@ export function ModoSeguimiento({
     lon: r.longitud,
     color: colorDe(r),
     destacado: r.id === bacheObjetivo?.id,
+    popup: (
+      <div className="flex flex-col gap-1.5 text-sm">
+        <strong className="text-neutral-900">{r.direccion}</strong>
+        <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
+        {r.id === bacheObjetivo?.id && <span className="text-xs font-semibold text-amber-700">Tu bache objetivo</span>}
+      </div>
+    ),
   }))
 
   return (
     <div className="flex h-full flex-col">
+      {reparando && (
+        <FinalizarReparacion
+          reporte={reparando}
+          onListo={reparacionRegistrada}
+          onCancelar={() => setReparando(null)}
+        />
+      )}
+
       <div className="mb-4">
         <h1 className="text-3xl font-bold text-neutral-900">Reportes a Reparar</h1>
         <p className="mt-1 text-neutral-500">
@@ -188,6 +203,8 @@ export function ModoSeguimiento({
               miUbicacion={ubicacion}
               ruta={ruta?.coordenadas}
               centrarEnMiUbicacion
+              errorUbicacion={errorUbicacion}
+              enfoque={enfoque}
             />
           )}
         </div>
@@ -205,8 +222,16 @@ export function ModoSeguimiento({
               ) : !bacheObjetivo ? (
                 <p className="text-sm text-neutral-500">No hay baches pendientes. ¡Todo reparado! 🎉</p>
               ) : (
-                <div className="flex flex-col gap-2">
-                  <strong className="text-sm text-neutral-900">{bacheObjetivo.direccion}</strong>
+                <div className="flex flex-col items-start gap-2">
+                  <button
+                    onClick={() =>
+                      setEnfoque({ id: bacheObjetivo.id, lat: bacheObjetivo.latitud, lon: bacheObjetivo.longitud })
+                    }
+                    title="Ver este bache en el mapa"
+                    className="text-left text-sm font-bold text-neutral-900 underline-offset-2 hover:text-amber-700 hover:underline"
+                  >
+                    📍 {bacheObjetivo.direccion}
+                  </button>
                   <SeverityBadge categoria={bacheObjetivo.categoria} nivel={bacheObjetivo.nivel_peligro} />
                   {bacheObjetivo.archivo_tipo === "video" ? (
                     <video src={bacheObjetivo.archivo_url} controls className="mt-1 max-w-full rounded-lg" />
@@ -221,12 +246,14 @@ export function ModoSeguimiento({
                   )}
                   {errorRuta && <p className="text-xs text-red-600">{errorRuta}</p>}
                   <button
-                    onClick={marcarReparado}
-                    disabled={marcando}
-                    className="mt-1 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-60"
+                    onClick={() => setReparando(bacheObjetivo)}
+                    className="mt-1 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-neutral-800"
                   >
-                    {marcando ? "Actualizando…" : "Marcar como reparado"}
+                    Marcar como reparado
                   </button>
+                  <p className="text-xs text-neutral-400">
+                    Vas a tener que adjuntar la foto del bache reparado y qué materiales usaste.
+                  </p>
                 </div>
               )}
             </div>
@@ -240,7 +267,13 @@ export function ModoSeguimiento({
               <div className="flex-1 overflow-y-auto">
                 {cola.map((r) => (
                   <div key={r.id} className="border-b border-neutral-100 p-4 last:border-0">
-                    <strong className="text-sm text-neutral-900">{r.direccion}</strong>
+                    <button
+                      onClick={() => setEnfoque({ id: r.id, lat: r.latitud, lon: r.longitud })}
+                      title="Ver este bache en el mapa"
+                      className="text-left text-sm font-bold text-neutral-900 underline-offset-2 hover:text-amber-700 hover:underline"
+                    >
+                      📍 {r.direccion}
+                    </button>
                     <p className="my-2">
                       <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
                     </p>

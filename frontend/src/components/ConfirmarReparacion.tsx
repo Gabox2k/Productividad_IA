@@ -1,5 +1,7 @@
 import { useState } from "react"
 import { api } from "../services/api"
+import type { Reporte } from "../types"
+import { EvidenciaReparacion } from "./EvidenciaReparacion"
 
 const STORAGE_KEY = "baches_confirmados"
 
@@ -29,7 +31,8 @@ function marcarConfirmadoLocalmente(id: number) {
   }
 }
 
-export function ConfirmarReparacion({ id, onCambio }: { id: number; onCambio: () => void }) {
+export function ConfirmarReparacion({ reporte, onCambio }: { reporte: Reporte; onCambio: () => void }) {
+  const id = reporte.id
   const [procesando, setProcesando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -53,6 +56,7 @@ export function ConfirmarReparacion({ id, onCambio }: { id: number; onCambio: ()
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-amber-200 bg-amber-50 p-3">
       <p className="text-xs font-medium text-amber-900">¿Confirmás que este bache ya fue reparado?</p>
+      <EvidenciaReparacion reporte={reporte} />
       <div className="flex gap-2">
         <button
           onClick={confirmar}

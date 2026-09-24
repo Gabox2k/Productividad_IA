@@ -84,7 +84,7 @@ export function MisReportes() {
                       </td>
                       <td className="px-5 py-3">
                         {pideConfirmacion ? (
-                          <ConfirmarReparacion id={r.id} onCambio={refrescarTrasConfirmacion} />
+                          <ConfirmarReparacion reporte={r} onCambio={refrescarTrasConfirmacion} />
                         ) : (
                           <EstadoBadge estado={r.estado} />
                         )}

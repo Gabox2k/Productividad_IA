@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
 import { AlertaProximidad } from "../components/AlertaProximidad"
+import { EvidenciaReparacion } from "../components/EvidenciaReparacion"
 import { ModoSeguimiento } from "../components/ModoSeguimiento"
 import { EstadoBadge, SeverityBadge } from "../components/SeverityBadge"
-import { ReportMap, type MapPoint } from "../components/ReportMap"
+import { ReportMap, type EnfoqueMapa, type MapPoint } from "../components/ReportMap"
 import { useAuth } from "../context/AuthContext"
 import { useUbicacionEnVivo } from "../hooks/useUbicacionEnVivo"
 import { api } from "../services/api"
@@ -30,6 +31,8 @@ export function Mapa() {
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [actualizandoId, setActualizandoId] = useState<number | null>(null)
+  // Bache que se tocó en la lista lateral para verlo en el mapa.
+  const [enfoque, setEnfoque] = useState<EnfoqueMapa | null>(null)
   const { ubicacion, error: errorUbicacion } = useUbicacionEnVivo()
 
   function cargar() {
@@ -91,7 +94,10 @@ export function Mapa() {
           <img src={r.archivo_url} alt="Bache" className="mt-1 max-w-[220px] rounded-lg" />
         )}
         {r.estado === "reparado" ? (
-          <EstadoBadge estado="reparado" />
+          <>
+            <EstadoBadge estado="reparado" />
+            <EvidenciaReparacion reporte={r} />
+          </>
         ) : (
           <button
             onClick={() => marcarReparado(r.id)}
@@ -121,7 +127,15 @@ export function Mapa() {
 
       <div className="grid flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
         <div className="min-h-[420px] overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-          {!cargando && <ReportMap puntos={puntos} miUbicacion={ubicacion} />}
+          {!cargando && (
+            <ReportMap
+              puntos={puntos}
+              miUbicacion={ubicacion}
+              centrarEnMiUbicacion
+              errorUbicacion={errorUbicacion}
+              enfoque={enfoque}
+            />
+          )}
         </div>
 
         <div className="flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white">
@@ -138,8 +152,14 @@ export function Mapa() {
             ) : (
               reportes.map((r) => (
                 <div key={r.id} className="border-b border-neutral-100 p-4 last:border-0">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <strong className="text-sm text-neutral-900">{r.direccion}</strong>
+                  <div className="mb-1 flex items-start justify-between gap-2">
+                    <button
+                      onClick={() => setEnfoque({ id: r.id, lat: r.latitud, lon: r.longitud })}
+                      title="Ver este bache en el mapa"
+                      className="text-left text-sm font-bold text-neutral-900 underline-offset-2 hover:text-amber-700 hover:underline"
+                    >
+                      📍 {r.direccion}
+                    </button>
                     <EstadoBadge estado={r.estado} />
                   </div>
                   <p className="mb-2 text-xs text-neutral-500">
@@ -148,6 +168,7 @@ export function Mapa() {
                   <div className="mb-2">
                     <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
                   </div>
+                  {r.estado === "reparado" && <EvidenciaReparacion reporte={r} />}
                   {r.estado === "pendiente" && (
                     <button
                       onClick={() => marcarReparado(r.id)}

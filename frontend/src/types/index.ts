@@ -32,10 +32,14 @@ export interface Reporte {
   archivo_tipo: "imagen" | "video"
   creado_en: string
   reparado_en: string | null
+  reparado_por: number | null
+  reparacion_foto_url: string | null
+  reparacion_materiales: string | null
   en_progreso_por: number | null
   en_progreso_hasta: string | null
   usuario_nombre?: string
   usuario_email?: string
+  reparado_por_nombre?: string
 }
 
 export interface Ruta {

@@ -104,10 +104,19 @@ export const api = {
     return pedido<Reporte[]>("/api/baches/publicos")
   },
 
-  marcarReparado(id: number) {
-    return pedido<{ id: number; estado: Estado; reparado_en: string }>(`/api/baches/${id}/reparado`, {
-      method: "PATCH",
-    })
+  // La evidencia (foto del bache reparado + materiales usados) es obligatoria
+  // para el trabajador y la valida el backend; el admin cierra reportes sin
+  // ella desde el mapa de administración.
+  marcarReparado(id: number, evidencia?: { foto: File; materiales: string }) {
+    if (!evidencia) {
+      return pedido<Reporte>(`/api/baches/${id}/reparado`, { method: "PATCH" })
+    }
+
+    const formData = new FormData()
+    formData.append("foto", evidencia.foto)
+    formData.append("materiales", evidencia.materiales)
+
+    return pedido<Reporte>(`/api/baches/${id}/reparado`, { method: "PATCH", body: formData })
   },
 
   rechazarReparacion(id: number) {
