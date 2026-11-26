@@ -84,14 +84,20 @@ function marcarReparado(id, { usuario_id = null, foto_path = null, materiales = 
   return buscarPorId(id)
 }
 
-// Un vecino desmiente la reparación: vuelve a la cola del admin. Solo tiene
-// efecto sobre reportes que estén marcados como reparados (idempotente).
+function confirmarReparacion(id) {
+  return db.prepare(`
+    UPDATE reportes_baches SET reparacion_confirmada = 1
+    WHERE id = ? AND estado = 'reparado' AND reparacion_confirmada = 0
+    RETURNING id, estado, reparacion_confirmada
+  `).get(id)
+}
+
 function rechazarReparacion(id) {
-  const info = db
-    .prepare("UPDATE reportes_baches SET estado = 'pendiente', reparado_en = NULL WHERE id = ? AND estado = 'reparado'")
-    .run(id)
-  if (info.changes === 0) return null
-  return buscarPorId(id)
+  return db.prepare(`
+    UPDATE reportes_baches SET estado = 'pendiente', reparado_en = NULL
+    WHERE id = ? AND estado = 'reparado' AND reparacion_confirmada = 0
+    RETURNING id, estado, reparacion_confirmada
+  `).get(id)
 }
 
 // Reclama (o renueva) un bache pendiente para un trabajador del modo
@@ -128,6 +134,7 @@ module.exports = {
   listarTodos,
   listarPublicos,
   marcarReparado,
+  confirmarReparacion,
   rechazarReparacion,
   reclamar,
   liberar,

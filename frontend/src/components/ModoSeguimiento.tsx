@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useMemo, useState } from "react"
 import { api } from "../services/api"
 import type { Reporte, Ruta } from "../types"
 import { distanciaMetros, type Coordenadas } from "../utils/distancia"
@@ -12,6 +12,7 @@ import { SeverityBadge } from "./SeverityBadge"
 // límite de 1 req/seg de Nominatim, para no saturar el servidor de OSRM.
 const UMBRAL_DESPLAZAMIENTO_M = 40
 const INTERVALO_MIN_RUTA_MS = 8000
+const REINTENTO_RUTA_MS = 30000
 
 // Cada cuánto se renueva el reclamo de "en progreso" del bache objetivo
 // mientras siga siéndolo (bien por debajo del TTL de 60s del backend, para
@@ -51,6 +52,61 @@ function formatearDuracion(segundos: number) {
   return minutos < 1 ? "menos de 1 min" : `${minutos} min`
 }
 
+function useRutaAlBache(ubicacion: Coordenadas | null, bache: Reporte | null) {
+  const id = bache?.id
+  const lat = bache?.latitud
+  const lon = bache?.longitud
+  const hayUbicacion = ubicacion !== null
+  const leerUbicacion = useEffectEvent(() => ubicacion)
+  const [intento, setIntento] = useState(0)
+  const solicitud = useMemo(() => {
+    if (!hayUbicacion || id === undefined || lat === undefined || lon === undefined) return null
+    return { id, destino: { lat, lon }, intento }
+  }, [id, lat, lon, hayUbicacion, intento])
+  const [respuesta, setRespuesta] = useState<{
+    solicitud: NonNullable<typeof solicitud>
+    ruta: Ruta | null
+    error: string | null
+  } | null>(null)
+
+  useEffect(() => {
+    if (!solicitud) return
+    const actual = solicitud
+    const controlador = new AbortController()
+    let ultimoOrigen: Coordenadas | null = null
+    let temporizador: ReturnType<typeof setTimeout>
+
+    // Cada consulta termina antes de programar la siguiente. Los eventos de
+    // GPS y el refresco de reportes no interrumpen una ruta al mismo bache.
+    async function actualizar() {
+      const origen = leerUbicacion()
+      let espera = INTERVALO_MIN_RUTA_MS
+      if (origen && (!ultimoOrigen || distanciaMetros(origen, ultimoOrigen) >= UMBRAL_DESPLAZAMIENTO_M)) {
+        try {
+          const ruta = await api.ruta(origen, actual.destino, controlador.signal)
+          if (controlador.signal.aborted) return
+          ultimoOrigen = origen
+          setRespuesta({ solicitud: actual, ruta, error: null })
+        } catch (err) {
+          if (controlador.signal.aborted) return
+          ultimoOrigen = null
+          espera = REINTENTO_RUTA_MS
+          setRespuesta({ solicitud: actual, ruta: null, error: err instanceof Error ? err.message : "No se pudo calcular la ruta." })
+        }
+      }
+      temporizador = setTimeout(actualizar, espera)
+    }
+    void actualizar()
+    return () => {
+      controlador.abort()
+      clearTimeout(temporizador)
+    }
+  }, [solicitud])
+
+  const actual = respuesta?.solicitud === solicitud ? respuesta : null
+  return { ruta: actual?.ruta, errorRuta: actual?.error, reintentar: () => setIntento(i => i + 1) }
+}
+
 export function ModoSeguimiento({
   reportes,
   usuarioId,
@@ -68,8 +124,6 @@ export function ModoSeguimiento({
   error: string | null
   onCambio: () => void
 }) {
-  const [ruta, setRuta] = useState<Ruta | null>(null)
-  const [errorRuta, setErrorRuta] = useState<string | null>(null)
   // Bache sobre el que está cargando la constancia de reparación. Se guarda
   // el reporte entero y no solo un booleano: el polling y el GPS pueden
   // cambiar el objetivo mientras el formulario está abierto, y la
@@ -78,7 +132,6 @@ export function ModoSeguimiento({
   const [reparando, setReparando] = useState<Reporte | null>(null)
   // Bache que se tocó en el panel lateral para ubicarlo en el mapa.
   const [enfoque, setEnfoque] = useState<EnfoqueMapa | null>(null)
-  const ultimaRuteada = useRef<{ lat: number; lon: number; bacheId: number; ts: number } | null>(null)
 
   // Los que otro trabajador ya tiene reclamados (con reclamo vigente) no
   // entran en el pool: ni como objetivo ni en la cola de este trabajador.
@@ -93,6 +146,7 @@ export function ModoSeguimiento({
 
   const bacheObjetivo = pendientesOrdenados[0] ?? null
   const cola = pendientesOrdenados.slice(1)
+  const { ruta, errorRuta, reintentar } = useRutaAlBache(ubicacion, bacheObjetivo)
 
   // Reclama el bache objetivo apenas se elige, y renueva el reclamo mientras
   // siga siéndolo. Si el reclamo falla (otro trabajador se lo llevó primero),
@@ -121,42 +175,8 @@ export function ModoSeguimiento({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bacheObjetivo?.id])
 
-  useEffect(() => {
-    if (!ubicacion || !bacheObjetivo) {
-      setRuta(null)
-      return
-    }
-
-    const anterior = ultimaRuteada.current
-    const cambioDeObjetivo = !anterior || anterior.bacheId !== bacheObjetivo.id
-    const desplazamiento = anterior ? distanciaMetros(ubicacion, { lat: anterior.lat, lon: anterior.lon }) : Infinity
-    const pasoTiempoMinimo = !anterior || Date.now() - anterior.ts >= INTERVALO_MIN_RUTA_MS
-
-    if (!cambioDeObjetivo && !(desplazamiento >= UMBRAL_DESPLAZAMIENTO_M && pasoTiempoMinimo)) {
-      return
-    }
-
-    let cancelado = false
-    ultimaRuteada.current = { lat: ubicacion.lat, lon: ubicacion.lon, bacheId: bacheObjetivo.id, ts: Date.now() }
-    setErrorRuta(null)
-
-    api
-      .ruta(ubicacion, { lat: bacheObjetivo.latitud, lon: bacheObjetivo.longitud })
-      .then((r) => {
-        if (!cancelado) setRuta(r)
-      })
-      .catch((err) => {
-        if (!cancelado) setErrorRuta(err instanceof Error ? err.message : "No se pudo calcular la ruta.")
-      })
-
-    return () => {
-      cancelado = true
-    }
-  }, [ubicacion, bacheObjetivo])
-
   function reparacionRegistrada() {
     setReparando(null)
-    setRuta(null)
     onCambio()
   }
 
@@ -238,13 +258,22 @@ export function ModoSeguimiento({
                   ) : (
                     <img src={bacheObjetivo.archivo_url} alt="Bache" className="mt-1 max-w-full rounded-lg" />
                   )}
-                  {ubicacion && (
-                    <p className="text-xs text-neutral-500">
-                      A {formatearDistancia(distanciaMetros(ubicacion, { lat: bacheObjetivo.latitud, lon: bacheObjetivo.longitud }))} de tu posición
-                      {ruta && ` · ~${formatearDuracion(ruta.duracion_segundos)} en auto`}
+                  {ruta && (
+                    <p className="text-sm font-semibold text-blue-700">
+                      {formatearDistancia(ruta.distancia_metros)} por calles · {formatearDuracion(ruta.duracion_segundos)} en auto
                     </p>
                   )}
-                  {errorRuta && <p className="text-xs text-red-600">{errorRuta}</p>}
+                  {ubicacion && !ruta && !errorRuta && (
+                    <p role="status" className="text-xs text-neutral-500">Calculando recorrido por calles…</p>
+                  )}
+                  {errorRuta && (
+                    <div className="text-xs">
+                      <p role="status" className="text-red-600">{errorRuta}</p>
+                      <button type="button" onClick={reintentar} className="mt-1 font-semibold underline">
+                        Volver a calcular la ruta
+                      </button>
+                    </div>
+                  )}
                   <button
                     onClick={() => setReparando(bacheObjetivo)}
                     className="mt-1 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-neutral-800"

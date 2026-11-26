@@ -1,34 +1,11 @@
-import { useEffect, useState } from "react"
-import { ConfirmarReparacion, estaConfirmadoLocalmente } from "../components/ConfirmarReparacion"
+import { ConfirmarReparacion } from "../components/ConfirmarReparacion"
 import { EstadoBadge, SeverityBadge } from "../components/SeverityBadge"
 import { StatCard } from "../components/StatCard"
+import { useReportesCiudadanos } from "../hooks/useReportesCiudadanos"
 import { api } from "../services/api"
-import type { Reporte } from "../types"
 
 export function MisReportes() {
-  const [reportes, setReportes] = useState<Reporte[]>([])
-  const [cargando, setCargando] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
-
-  function cargar() {
-    api
-      .misReportes()
-      .then(setReportes)
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar tus reportes."))
-      .finally(() => setCargando(false))
-  }
-
-  useEffect(cargar, [])
-
-  function refrescarTrasConfirmacion() {
-    // "Sí, está reparado" solo actualiza localStorage (no cambia nada en el
-    // servidor); forzamos un re-render para que el badge reemplace al
-    // recuadro de confirmación. "Sigue roto" sí cambió el servidor, así que
-    // además recargamos la lista.
-    setTick((t) => t + 1)
-    cargar()
-  }
+  const { reportes, cargando, error, actualizarReparacion } = useReportesCiudadanos(api.misReportes)
 
   const pendientes = reportes.filter((r) => r.estado === "pendiente").length
   const reparados = reportes.filter((r) => r.estado === "reparado").length
@@ -65,9 +42,9 @@ export function MisReportes() {
               </thead>
               <tbody>
                 {reportes.map((r) => {
-                  const pideConfirmacion = r.estado === "reparado" && !estaConfirmadoLocalmente(r.id)
+                  const pideConfirmacion = r.estado === "reparado" && r.reparacion_confirmada === 0
                   return (
-                    <tr key={`${r.id}-${tick}`} className="border-b border-neutral-100 last:border-0">
+                    <tr key={r.id} className="border-b border-neutral-100 last:border-0">
                       <td className="px-5 py-3">
                         {r.archivo_tipo === "video" ? (
                           <video src={r.archivo_url} className="h-12 w-12 rounded-lg object-cover" />
@@ -84,7 +61,7 @@ export function MisReportes() {
                       </td>
                       <td className="px-5 py-3">
                         {pideConfirmacion ? (
-                          <ConfirmarReparacion reporte={r} onCambio={refrescarTrasConfirmacion} />
+                          <ConfirmarReparacion reporte={r} onCambio={actualizarReparacion} />
                         ) : (
                           <EstadoBadge estado={r.estado} />
                         )}

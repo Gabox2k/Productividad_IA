@@ -21,7 +21,7 @@ backend/
   middleware/auth.js    # requireAuth / requireAdmin (JWT)
   routes/
     auth.js             # /api/auth/registro, /login, /me
-    baches.js            # /api/baches (crear, mis-reportes, todos, publicos, direccion-actual, :id/reparado, :id/rechazar-reparacion)
+    baches.js            # /api/baches (crear, mis-reportes, todos, publicos, direccion-actual, :id/reparado, :id/confirmar-reparacion, :id/rechazar-reparacion)
   services/
     bacheService.js     # Análisis con Ollama/LLaVA + extracción de frames de video
     geoService.js        # Geocodificación de direcciones (Nominatim)
@@ -103,7 +103,8 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 | GET | `/api/baches/publicos` | autenticado | Todos los reportes para el mapa en vivo, sin datos del vecino que los cargó |
 | GET | `/api/baches/todos` | admin | Todos los reportes, con datos del usuario |
 | PATCH | `/api/baches/:id/reparado` | admin | Marca un reporte como reparado |
-| PATCH | `/api/baches/:id/rechazar-reparacion` | autenticado | Un vecino desmiente la reparación: el reporte vuelve a `pendiente` |
+| POST | `/api/baches/:id/confirmar-reparacion` | autenticado | Confirma la reparación para todas las cuentas |
+| PATCH | `/api/baches/:id/rechazar-reparacion` | autenticado | Devuelve el reporte a `pendiente` si la reparación todavía espera confirmación |
 
 ## Notas y limitaciones conocidas
 
@@ -112,7 +113,7 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 - `backend/config/openrouter.js` está sin implementar (posible integración futura como alternativa a Ollama).
 - La API de geolocalización del navegador (usada en "Usar mi ubicación actual" y en el Mapa en Vivo) solo funciona en HTTPS o en `localhost`. Para probarla desde un celular en la red local hace falta HTTPS (por ejemplo, un túnel como ngrok) al desplegar.
 - La actualización del Mapa en Vivo es por polling cada 18 segundos, no push instantáneo (no hay WebSockets); es suficiente para la escala de un proyecto de tesis, pero introduce ese margen de demora entre que alguien reporta y otro usuario lo ve.
-- La confirmación "Sí, está reparado" no se guarda en el servidor (solo evita repreguntarle al mismo usuario en el mismo navegador vía localStorage); no hay conteo de confirmaciones ni umbral de votos. Cualquier usuario autenticado que vea un reporte marcado como reparado puede desmentirlo con un solo clic en "Sigue roto", sin restricción de que sea quien lo reportó originalmente.
+- El servidor guarda la primera respuesta de un vecino a cada reparación. «Sí, está reparado» cierra la consulta para todas las cuentas. «Sigue roto» devuelve el reporte a la cola de pendientes. Si el personal vuelve a repararlo, se abre una nueva consulta. Las aceptaciones de versiones anteriores se guardaban únicamente en el navegador y requieren una nueva confirmación.
 
 ## Licencia
 

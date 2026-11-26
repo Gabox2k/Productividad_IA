@@ -1,14 +1,12 @@
-import { useEffect, useState } from "react"
 import { AlertaProximidad } from "../components/AlertaProximidad"
-import { ConfirmarReparacion, estaConfirmadoLocalmente } from "../components/ConfirmarReparacion"
+import { ConfirmarReparacion } from "../components/ConfirmarReparacion"
 import { ReportMap, type MapPoint } from "../components/ReportMap"
 import { EstadoBadge, SeverityBadge } from "../components/SeverityBadge"
+import { useReportesCiudadanos } from "../hooks/useReportesCiudadanos"
 import { useUbicacionEnVivo } from "../hooks/useUbicacionEnVivo"
 import { api } from "../services/api"
 import type { Reporte } from "../types"
 import { distanciaMetros } from "../utils/distancia"
-
-const INTERVALO_ACTUALIZACION_MS = 18000
 
 const COLOR_CATEGORIA: Record<string, string> = {
   BAJO: "#16a34a",
@@ -25,33 +23,11 @@ function colorDe(reporte: Reporte) {
 }
 
 export function MapaEnVivo() {
-  const [reportes, setReportes] = useState<Reporte[]>([])
-  const [cargando, setCargando] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
+  const { reportes, cargando, error, actualizarReparacion } = useReportesCiudadanos(api.reportesPublicos)
   const { ubicacion, error: errorUbicacion } = useUbicacionEnVivo()
 
-  function cargar() {
-    api
-      .reportesPublicos()
-      .then(setReportes)
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar los reportes."))
-      .finally(() => setCargando(false))
-  }
-
-  useEffect(() => {
-    cargar()
-    const intervalo = setInterval(cargar, INTERVALO_ACTUALIZACION_MS)
-    return () => clearInterval(intervalo)
-  }, [])
-
-  function refrescarTrasConfirmacion() {
-    setTick((t) => t + 1)
-    cargar()
-  }
-
   const pendientes = reportes.filter((r) => r.estado === "pendiente")
-  const reparadosPorConfirmar = reportes.filter((r) => r.estado === "reparado" && !estaConfirmadoLocalmente(r.id))
+  const reparadosPorConfirmar = reportes.filter((r) => r.estado === "reparado" && r.reparacion_confirmada === 0)
 
   const reportesOrdenados = ubicacion
     ? [...pendientes].sort(
@@ -82,7 +58,7 @@ export function MapaEnVivo() {
   }))
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex flex-col lg:h-full">
       <div className="mb-4">
         <h1 className="text-3xl font-bold text-neutral-900">Mapa en Vivo</h1>
         <p className="mt-1 text-neutral-500">
@@ -95,8 +71,8 @@ export function MapaEnVivo() {
         {errorUbicacion && <p className="text-sm text-neutral-500">📍 {errorUbicacion}</p>}
       </div>
 
-      <div className="grid flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
-        <div className="min-h-[420px] overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+      <div className="grid grid-cols-1 gap-6 lg:min-h-[420px] lg:flex-1 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-1">
+        <div className="h-[min(60dvh,420px)] overflow-hidden rounded-2xl border border-neutral-200 bg-white lg:h-auto">
           {!cargando && (
             <ReportMap
               puntos={puntos}
@@ -107,28 +83,28 @@ export function MapaEnVivo() {
           )}
         </div>
 
-        <div className="flex flex-col gap-4 overflow-y-auto">
+        <div className="flex flex-col gap-4 lg:overflow-y-auto">
           {reparadosPorConfirmar.length > 0 && (
-            <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+            <div className="shrink-0 rounded-2xl border border-neutral-200 bg-white">
               <div className="border-b border-neutral-200 px-5 py-4">
                 <h2 className="text-sm font-semibold text-neutral-900">¿Se solucionaron estos baches?</h2>
               </div>
               <div className="flex flex-col gap-3 p-4">
                 {reparadosPorConfirmar.map((r) => (
-                  <div key={`${r.id}-${tick}`}>
+                  <div key={r.id}>
                     <p className="mb-2 text-sm text-neutral-900">{r.direccion}</p>
-                    <ConfirmarReparacion reporte={r} onCambio={refrescarTrasConfirmacion} />
+                    <ConfirmarReparacion reporte={r} onCambio={actualizarReparacion} />
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+          <div className="grow shrink-0 rounded-2xl border border-neutral-200 bg-white">
             <div className="border-b border-neutral-200 px-5 py-4">
               <h2 className="text-sm font-semibold text-neutral-900">Baches cercanos</h2>
             </div>
-            <div className="flex-1 overflow-y-auto">
+            <div>
               {cargando ? (
                 <p className="p-5 text-sm text-neutral-500">Cargando…</p>
               ) : error ? (

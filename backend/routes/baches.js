@@ -106,6 +106,7 @@ function shapeReporte(row) {
     reparado_por: row.reparado_por ?? null,
     reparacion_foto_url: row.reparacion_foto_path ? `/archivos-baches/${row.reparacion_foto_path}` : null,
     reparacion_materiales: row.reparacion_materiales ?? null,
+    reparacion_confirmada: row.reparacion_confirmada,
     en_progreso_por: row.en_progreso_por ?? null,
     en_progreso_hasta: row.en_progreso_hasta ?? null,
     ...(row.usuario_nombre ? { usuario_nombre: row.usuario_nombre, usuario_email: row.usuario_email } : {}),
@@ -144,6 +145,17 @@ async function procesarReporte(req, res, archivo) {
     return res.status(400).json({ error: "La dirección es obligatoria." })
   }
 
+  const nombreOriginal = archivo.originalname || ""
+  const esVideo = VIDEO_EXTS.test(nombreOriginal) || archivo.mimetype.startsWith("video/")
+  const rutaArchivo = path.resolve(archivo.path)
+
+  console.log(`=== ANÁLISIS DE BACHE === archivo: ${nombreOriginal}, esVideo: ${esVideo}, direccion: ${direccion}`)
+  const analisis = await analizarBache(rutaArchivo, esVideo)
+  if (analisis === null) {
+    borrarSiExiste(rutaArchivo)
+    return res.status(422).json({ error: "Esto no es un bache." })
+  }
+
   // Si el frontend ya mandó coordenadas GPS precisas (geolocalización del
   // celular), se usan directamente y se evita re-geocodificar la dirección
   // escrita/derivada, que podría ubicar el punto de forma menos exacta.
@@ -159,14 +171,6 @@ async function procesarReporte(req, res, archivo) {
     borrarSiExiste(archivo.path)
     return res.status(422).json({ error: "No se pudo ubicar esa dirección en el mapa. Verificala e intentá de nuevo." })
   }
-
-  const nombreOriginal = archivo.originalname || ""
-  const esVideo = VIDEO_EXTS.test(nombreOriginal) || archivo.mimetype.startsWith("video/")
-  const rutaArchivo = path.resolve(archivo.path)
-
-  console.log(`=== ANÁLISIS DE BACHE === archivo: ${nombreOriginal}, esVideo: ${esVideo}, direccion: ${direccion}`)
-
-  const analisis = await analizarBache(rutaArchivo, esVideo)
 
   if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true })
   const nombrePersistido = `${crypto.randomUUID()}${path.extname(nombreOriginal)}`
@@ -342,14 +346,17 @@ async function procesarReparacion(req, res, foto) {
   res.json(shapeReporte(reporte))
 }
 
-// Cualquier vecino puede desmentir una reparación marcada por el admin: el
-// reporte vuelve a "pendiente" para que se repare de verdad.
-router.patch("/baches/:id/rechazar-reparacion", requireAuth, (req, res) => {
-  const reporte = reportesRepo.rechazarReparacion(req.params.id)
-  if (!reporte) {
-    return res.status(404).json({ error: "El reporte no existe o no está marcado como reparado." })
+function responderReparacion(guardarRespuesta) {
+  return (req, res) => {
+    const id = req.params.id
+    const resultado = guardarRespuesta(id)
+    if (resultado) return res.json(resultado)
+    if (!reportesRepo.buscarPorId(id)) return res.status(404).json({ error: "Reporte no encontrado." })
+    return res.status(409).json({ error: "Esta reparación ya no está pendiente de confirmación." })
   }
-  res.json({ id: reporte.id, estado: reporte.estado })
-})
+}
+
+router.post("/baches/:id/confirmar-reparacion", requireAuth, responderReparacion(reportesRepo.confirmarReparacion))
+router.patch("/baches/:id/rechazar-reparacion", requireAuth, responderReparacion(reportesRepo.rechazarReparacion))
 
 module.exports = router

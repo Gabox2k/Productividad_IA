@@ -33,6 +33,7 @@ export interface Reporte {
   creado_en: string
   reparado_en: string | null
   reparado_por: number | null
+  reparacion_confirmada: 0 | 1
   reparacion_foto_url: string | null
   reparacion_materiales: string | null
   en_progreso_por: number | null
@@ -41,6 +42,8 @@ export interface Reporte {
   usuario_email?: string
   reparado_por_nombre?: string
 }
+
+export type RespuestaReparacion = Pick<Reporte, "id" | "estado" | "reparacion_confirmada">
 
 export interface Ruta {
   distancia_metros: number

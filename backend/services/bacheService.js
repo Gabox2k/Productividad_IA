@@ -2,12 +2,12 @@ const axios = require("axios")
 const { promisify } = require("util")
 const { execFile: execFileCb } = require("child_process")
 const fs = require("fs")
+const os = require("os")
 const path = require("path")
 const sharp = require("sharp")
 const ffmpegStatic = require("ffmpeg-static")
 
 const execFile = promisify(execFileCb)
-const FRAMES_DIR = path.resolve(__dirname, "../frames_baches")
 const OLLAMA_URL = "http://localhost:11434/api/chat"
 const MODEL_NAME = "llava"
 // ffmpeg-static bundla un binario portable (no depende de que esté instalado
@@ -21,13 +21,8 @@ async function imageToBase64(filePath) {
   return buffer.toString("base64")
 }
 
-async function extraerFramesBache(videoPath) {
-  if (!fs.existsSync(FRAMES_DIR)) {
-    fs.mkdirSync(FRAMES_DIR, { recursive: true })
-  }
-  fs.readdirSync(FRAMES_DIR).forEach(f => fs.unlinkSync(path.join(FRAMES_DIR, f)))
-
-  const outputPattern = path.join(FRAMES_DIR, "frame_%03d.jpg")
+async function extraerFramesBache(videoPath, directorio) {
+  const outputPattern = path.join(directorio, "frame_%03d.jpg")
   const ffmpegArgs = [
     "-y", "-hide_banner", "-loglevel", "error",
     "-i", videoPath,
@@ -38,10 +33,21 @@ async function extraerFramesBache(videoPath) {
 
   await execFile(FFMPEG, ffmpegArgs, { timeout: 180000 })
 
-  return fs.readdirSync(FRAMES_DIR)
+  return fs.readdirSync(directorio)
     .filter(f => /\.(jpe?g|png)$/i.test(f))
     .sort()
-    .map(f => path.join(FRAMES_DIR, f))
+    .map(f => path.join(directorio, f))
+}
+
+const PROMPT_DETECCION = `Inspect the image. Is there a clearly visible pothole in a road used by vehicles?
+A pothole is a localized hole or cavity where road surface material is missing. It may contain water if broken road edges are visible.
+An intact road, a flat crack, a stain, a shadow, a manhole cover or a puddle alone does not qualify.
+Return {"pothole":true} only if the image clearly shows such a hole in the road. For an unrelated scene or unclear evidence, return {"pothole":false}.`
+
+const FORMATO_DETECCION = {
+  type: "object",
+  properties: { pothole: { type: "boolean" } },
+  required: ["pothole"],
 }
 
 const PROMPT_DESCRIPCION = `You are analyzing a road pothole image. Answer ONLY these 4 questions using exactly the options listed:
@@ -133,23 +139,39 @@ function mapearRecomendacion(nivel) {
   return "Reparación inmediata. Señalizar y cerrar el carril hasta reparar."
 }
 
-async function analizarImagenBache(imagePath) {
-  const imagenBase64 = await imageToBase64(imagePath)
-
+async function consultarVision(imagenBase64, prompt, format) {
   const respuesta = await axios.post(
     OLLAMA_URL,
     {
       model: MODEL_NAME,
-      messages: [{ role: "user", content: PROMPT_DESCRIPCION, images: [imagenBase64] }],
-      stream: false
+      messages: [{ role: "user", content: prompt, images: [imagenBase64] }],
+      format,
+      options: { temperature: 0 },
+      stream: false,
     },
     { timeout: 300000 }
   )
 
-  const texto = respuesta?.data?.message?.content || ""
-  console.log("Respuesta llava:", texto)
+  return respuesta.data?.message?.content || ""
+}
 
+async function analizarImagenBache(imagePath) {
+  const imagenBase64 = await imageToBase64(imagePath)
+  const deteccion = await consultarVision(imagenBase64, PROMPT_DETECCION, FORMATO_DETECCION)
+  let esBache
+  try {
+    esBache = JSON.parse(deteccion)?.pothole
+  } catch {
+    // La respuesta inválida se maneja igual que un resultado sin booleano.
+  }
+  if (typeof esBache !== "boolean") throw new Error("No se pudo verificar la imagen. Intentá de nuevo.")
+  if (!esBache) return null
+
+  const texto = await consultarVision(imagenBase64, PROMPT_DESCRIPCION)
   const { nivel_peligro, categoria, tamano, profundidad, ubicacion, danio } = calcularPeligro(texto)
+  if (!tamano && !profundidad && !ubicacion && !danio) {
+    throw new Error("No se pudo interpretar el análisis del bache. Intentá de nuevo.")
+  }
 
   return {
     nivel_peligro,
@@ -164,24 +186,23 @@ async function analizarImagenBache(imagePath) {
 }
 
 async function analizarVideoBache(videoPath) {
-  const frames = await extraerFramesBache(videoPath)
-  if (!frames.length) throw new Error("No se pudieron extraer frames del video")
+  const directorio = await fs.promises.mkdtemp(path.join(os.tmpdir(), "frames-bache-"))
+  try {
+    const frames = await extraerFramesBache(videoPath, directorio)
+    if (!frames.length) throw new Error("No se pudieron extraer frames del video")
 
-  // Analizar hasta 3 frames distribuidos para tener mejor cobertura
-  const indices = [0, Math.floor(frames.length / 2), frames.length - 1].filter(
-    (i, pos, arr) => arr.indexOf(i) === pos && frames[i]
-  )
-  const framesMuestra = indices.map(i => frames[i])
-
-  const resultados = []
-  for (const frame of framesMuestra) {
-    const r = await analizarImagenBache(frame)
-    resultados.push(r)
+    const indices = new Set([0, Math.floor(frames.length / 2), frames.length - 1])
+    let masPeligroso = null
+    for (const indice of indices) {
+      const analisis = await analizarImagenBache(frames[indice])
+      if (analisis && (!masPeligroso || analisis.nivel_peligro > masPeligroso.nivel_peligro)) {
+        masPeligroso = analisis
+      }
+    }
+    return masPeligroso && { ...masPeligroso, total_frames_analizados: indices.size }
+  } finally {
+    await fs.promises.rm(directorio, { recursive: true, force: true })
   }
-
-  // Retornar el análisis con el mayor nivel de peligro
-  resultados.sort((a, b) => (b.nivel_peligro || 0) - (a.nivel_peligro || 0))
-  return { ...resultados[0], total_frames_analizados: resultados.length }
 }
 
 async function analizarBache(archivo, esVideo) {

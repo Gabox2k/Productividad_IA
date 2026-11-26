@@ -1,4 +1,4 @@
-import type { Estado, Reporte, Rol, Ruta, Usuario, UsuarioAdmin } from "../types"
+import type { Reporte, RespuestaReparacion, Rol, Ruta, Usuario, UsuarioAdmin } from "../types"
 import type { Coordenadas } from "../utils/distancia"
 
 const TOKEN_KEY = "token"
@@ -15,7 +15,7 @@ export function borrarToken() {
   localStorage.removeItem(TOKEN_KEY)
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   status: number
 
   constructor(message: string, status: number) {
@@ -119,8 +119,12 @@ export const api = {
     return pedido<Reporte>(`/api/baches/${id}/reparado`, { method: "PATCH", body: formData })
   },
 
+  confirmarReparacion(id: number) {
+    return pedido<RespuestaReparacion>(`/api/baches/${id}/confirmar-reparacion`, { method: "POST" })
+  },
+
   rechazarReparacion(id: number) {
-    return pedido<{ id: number; estado: Estado }>(`/api/baches/${id}/rechazar-reparacion`, {
+    return pedido<RespuestaReparacion>(`/api/baches/${id}/rechazar-reparacion`, {
       method: "PATCH",
     })
   },
@@ -133,14 +137,14 @@ export const api = {
     return pedido<{ ok: boolean }>(`/api/baches/${id}/liberar`, { method: "POST" })
   },
 
-  ruta(origen: Coordenadas, destino: Coordenadas) {
+  ruta(origen: Coordenadas, destino: Coordenadas, signal?: AbortSignal) {
     const params = new URLSearchParams({
       origenLat: String(origen.lat),
       origenLon: String(origen.lon),
       destinoLat: String(destino.lat),
       destinoLon: String(destino.lon),
     })
-    return pedido<Ruta>(`/api/baches/ruta?${params}`)
+    return pedido<Ruta>(`/api/baches/ruta?${params}`, { signal })
   },
 
   usuarios() {

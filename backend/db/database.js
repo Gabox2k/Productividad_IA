@@ -42,7 +42,8 @@ db.exec(`
     reparado_en           TEXT,
     reparado_por          INTEGER REFERENCES usuarios(id),
     reparacion_foto_path  TEXT,
-    reparacion_materiales TEXT
+    reparacion_materiales TEXT,
+    reparacion_confirmada INTEGER NOT NULL DEFAULT 0 CHECK (reparacion_confirmada IN (0, 1))
   );
 
   CREATE INDEX IF NOT EXISTS idx_reportes_usuario ON reportes_baches(usuario_id);
@@ -94,6 +95,9 @@ if (!columnasReportes.includes("reparacion_foto_path")) {
 }
 if (!columnasReportes.includes("reparacion_materiales")) {
   db.exec("ALTER TABLE reportes_baches ADD COLUMN reparacion_materiales TEXT")
+}
+if (!columnasReportes.includes("reparacion_confirmada")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN reparacion_confirmada INTEGER NOT NULL DEFAULT 0 CHECK (reparacion_confirmada IN (0, 1))")
 }
 
 module.exports = db

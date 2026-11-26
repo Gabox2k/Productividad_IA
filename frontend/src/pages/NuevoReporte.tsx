@@ -102,7 +102,7 @@ export function NuevoReporte() {
     <div className="mx-auto max-w-5xl">
       <h1 className="text-3xl font-bold text-neutral-900">Reportar un Bache</h1>
       <p className="mt-1 text-neutral-500">
-        Subí una foto o video del bache y su dirección. La IA analiza la imagen y estima su nivel de peligrosidad.
+        Subí una foto o video y la dirección. Si se ve un bache, la IA estima su nivel de peligrosidad y se guarda el reporte.
       </p>
 
       <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -137,19 +137,23 @@ export function NuevoReporte() {
             {geoError && <p className="mt-2 text-xs text-red-600">{geoError}</p>}
           </div>
 
-          <div className="rounded-2xl border border-neutral-200 bg-white p-6">
+          <div inert={cargando} className="rounded-2xl border border-neutral-200 bg-white p-6">
             <h2 className="mb-3 text-sm font-semibold text-neutral-900">Foto o video del bache</h2>
-            <Dropzone archivo={archivo} onArchivo={setArchivo} />
+            <Dropzone archivo={archivo} onArchivo={(nuevoArchivo) => {
+              setArchivo(nuevoArchivo)
+              setError(null)
+              setResultado(null)
+            }} />
           </div>
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
           <button
             type="submit"
             disabled={cargando}
             className="rounded-lg bg-amber-400 px-4 py-3 text-sm font-bold text-neutral-900 transition-colors hover:bg-amber-300 disabled:opacity-60"
           >
-            {cargando ? "Analizando bache… (puede tardar un momento)" : "Analizar y Reportar"}
+            {cargando ? "Verificando archivo…" : "Analizar y Reportar"}
           </button>
         </form>
 

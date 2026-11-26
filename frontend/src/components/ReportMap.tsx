@@ -90,6 +90,43 @@ function AjustarVista({
   return null
 }
 
+function EncuadrarRuta({
+  ruta,
+  objetivo,
+  miUbicacion,
+  enfoque,
+}: {
+  ruta?: [number, number][]
+  objetivo: MapPoint
+  miUbicacion?: Coordenadas | null
+  enfoque?: EnfoqueMapa | null
+}) {
+  const mapa = useMap()
+  const vistaElegida = useRef(false)
+  const enfoqueInicial = useRef(enfoque)
+
+  useEffect(() => {
+    // Si ya está explorando el mapa mientras se calcula, conservá su vista.
+    const contenedor = mapa.getContainer()
+    const conservarVista = () => { vistaElegida.current = true }
+    const eventos = ["pointerdown", "wheel", "keydown"]
+    for (const evento of eventos) contenedor.addEventListener(evento, conservarVista, true)
+    return () => {
+      for (const evento of eventos) contenedor.removeEventListener(evento, conservarVista, true)
+    }
+  }, [mapa])
+
+  useEffect(() => {
+    if (vistaElegida.current || enfoque !== enfoqueInicial.current || !ruta || ruta.length < 2) return
+    vistaElegida.current = true
+    const limites = L.latLngBounds(ruta).extend([objetivo.lat, objetivo.lon])
+    if (miUbicacion) limites.extend([miUbicacion.lat, miUbicacion.lon])
+    mapa.fitBounds(limites, { padding: [30, 30], maxZoom: ZOOM_ENFOQUE })
+  }, [mapa, ruta, objetivo, miUbicacion, enfoque])
+
+  return null
+}
+
 // Lleva el mapa al bache que se tocó en la lista lateral.
 function EnfocarPunto({
   enfoque,
@@ -153,6 +190,7 @@ export function ReportMap({
   ruta?: [number, number][]
 }) {
   const coords = useMemo<[number, number][]>(() => puntos.map((p) => [p.lat, p.lon]), [puntos])
+  const objetivo = puntos.find((p) => p.destacado)
   const marcadores = useRef(new Map<string | number, L.CircleMarker>())
 
   // react-leaflet compara `center` y `pathOptions` por referencia: si cambian,
@@ -196,6 +234,9 @@ export function ReportMap({
         centrarEnMiUbicacion={centrarEnMiUbicacion}
         errorUbicacion={errorUbicacion}
       />
+      {objetivo && (
+        <EncuadrarRuta key={objetivo.id} ruta={ruta} objetivo={objetivo} miUbicacion={miUbicacion} enfoque={enfoque} />
+      )}
       <EnfocarPunto enfoque={enfoque} marcadores={marcadores} />
       {ruta && ruta.length > 1 && (
         <Polyline positions={ruta} pathOptions={{ color: COLOR_MI_UBICACION, weight: 5, opacity: 0.75 }} />
