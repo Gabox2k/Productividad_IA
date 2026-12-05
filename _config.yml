@@ -1,0 +1,4 @@
+exclude:
+  - backend
+  - frontend
+  - README.md
