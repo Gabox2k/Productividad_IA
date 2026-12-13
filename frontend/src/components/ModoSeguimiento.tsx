@@ -1,8 +1,10 @@
 import { useEffect, useEffectEvent, useMemo, useState } from "react"
 import { api } from "../services/api"
+import { esDemo } from "../services/demo"
 import type { Reporte, Ruta } from "../types"
 import { distanciaMetros, type Coordenadas } from "../utils/distancia"
 import { FinalizarReparacion } from "./FinalizarReparacion"
+import { ComentarioIncidente } from "./ComentarioIncidente"
 import { ReportMap, type EnfoqueMapa, type MapPoint } from "./ReportMap"
 import { SeverityBadge } from "./SeverityBadge"
 
@@ -191,12 +193,13 @@ export function ModoSeguimiento({
         <strong className="text-neutral-900">{r.direccion}</strong>
         <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
         {r.id === bacheObjetivo?.id && <span className="text-xs font-semibold text-amber-700">Tu bache objetivo</span>}
+        <ComentarioIncidente comentario={r.comentario_incidente} />
       </div>
     ),
   }))
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex flex-col lg:h-full">
       {reparando && (
         <FinalizarReparacion
           reporte={reparando}
@@ -214,8 +217,8 @@ export function ModoSeguimiento({
 
       {errorUbicacion && <p className="mb-4 text-sm text-neutral-500">📍 {errorUbicacion}</p>}
 
-      <div className="grid flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
-        <div className="min-h-[420px] overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+      <div className="grid grid-cols-1 gap-6 lg:min-h-80 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-1">
+        <div className="h-[min(55dvh,420px)] overflow-hidden rounded-2xl border border-neutral-200 bg-white lg:h-auto">
           {!cargando && (
             <ReportMap
               key={bacheObjetivo?.id ?? "sin-objetivo"}
@@ -229,7 +232,7 @@ export function ModoSeguimiento({
           )}
         </div>
 
-        <div className="flex flex-col gap-4 overflow-y-auto">
+        <div className="min-w-0 space-y-4 lg:overflow-y-auto">
           <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
             <div className="border-b border-neutral-200 px-5 py-4">
               <h2 className="text-sm font-semibold text-neutral-900">Bache objetivo</h2>
@@ -253,6 +256,7 @@ export function ModoSeguimiento({
                     📍 {bacheObjetivo.direccion}
                   </button>
                   <SeverityBadge categoria={bacheObjetivo.categoria} nivel={bacheObjetivo.nivel_peligro} />
+                  <ComentarioIncidente comentario={bacheObjetivo.comentario_incidente} />
                   {bacheObjetivo.archivo_tipo === "video" ? (
                     <video src={bacheObjetivo.archivo_url} controls className="mt-1 max-w-full rounded-lg" />
                   ) : (
@@ -260,7 +264,8 @@ export function ModoSeguimiento({
                   )}
                   {ruta && (
                     <p className="text-sm font-semibold text-blue-700">
-                      {formatearDistancia(ruta.distancia_metros)} por calles · {formatearDuracion(ruta.duracion_segundos)} en auto
+                      {esDemo ? `Recorrido simulado · ${formatearDistancia(ruta.distancia_metros)} en línea recta`
+                        : `${formatearDistancia(ruta.distancia_metros)} por calles · ${formatearDuracion(ruta.duracion_segundos)} en auto`}
                     </p>
                   )}
                   {ubicacion && !ruta && !errorRuta && (
@@ -281,7 +286,8 @@ export function ModoSeguimiento({
                     Marcar como reparado
                   </button>
                   <p className="text-xs text-neutral-400">
-                    Vas a tener que adjuntar la foto del bache reparado y qué materiales usaste.
+                    {esDemo ? "La demo incluye una foto de la reparación y los materiales usados."
+                      : "Vas a tener que adjuntar la foto del bache reparado y qué materiales usaste."}
                   </p>
                 </div>
               )}
@@ -289,11 +295,11 @@ export function ModoSeguimiento({
           </div>
 
           {cola.length > 0 && (
-            <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+            <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
               <div className="border-b border-neutral-200 px-5 py-4">
                 <h2 className="text-sm font-semibold text-neutral-900">Cola de baches</h2>
               </div>
-              <div className="flex-1 overflow-y-auto">
+              <div>
                 {cola.map((r) => (
                   <div key={r.id} className="border-b border-neutral-100 p-4 last:border-0">
                     <button

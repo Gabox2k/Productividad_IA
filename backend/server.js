@@ -13,6 +13,7 @@ if (!process.env.JWT_SECRET) {
 const authRouter = require("./routes/auth")
 const bachesRouter = require("./routes/baches")
 const usuariosRouter = require("./routes/usuarios")
+const { iniciarSincronizacionPages } = require("./services/sincronizacionPages")
 
 const app = express()
 
@@ -42,7 +43,10 @@ app.get(/^\/(?!api|archivos-baches).*/, (req, res) => {
 // Puerto del servidor
 const PORT = 5000
 // Iniciar el servidor
-app.listen(PORT, () => console.log(`Servidor iniciado en http://localhost:${PORT}`))
+app.listen(PORT, () => {
+  console.log(`Servidor iniciado en http://localhost:${PORT}`)
+  iniciarSincronizacionPages()
+})
 
 // Manejar excepciones no capturadas
 process.on('uncaughtException', (err) => {

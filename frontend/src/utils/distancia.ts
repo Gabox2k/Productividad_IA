@@ -3,6 +3,13 @@ export interface Coordenadas {
   lon: number
 }
 
+export function coordenadasDelGPS({ latitude, longitude }: GeolocationCoordinates): Coordenadas | null {
+  if (latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
+    return { lat: latitude, lon: longitude }
+  }
+  return null
+}
+
 // Fórmula del semiverseno (haversine): distancia en metros entre dos
 // coordenadas GPS sobre la superficie terrestre.
 export function distanciaMetros(a: Coordenadas, b: Coordenadas): number {

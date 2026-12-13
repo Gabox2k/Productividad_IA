@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { AlertaProximidad } from "../components/AlertaProximidad"
+import { ComentarioIncidente } from "../components/ComentarioIncidente"
 import { EvidenciaReparacion } from "../components/EvidenciaReparacion"
 import { ModoSeguimiento } from "../components/ModoSeguimiento"
 import { EstadoBadge, SeverityBadge } from "../components/SeverityBadge"
@@ -88,6 +89,7 @@ export function Mapa() {
         <span className="text-neutral-500">Reportado por {r.usuario_nombre}</span>
         <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
         {r.descripcion && <p className="text-neutral-600">{r.descripcion}</p>}
+        <ComentarioIncidente comentario={r.comentario_incidente} />
         {r.archivo_tipo === "video" ? (
           <video src={r.archivo_url} controls className="mt-1 max-w-[220px] rounded-lg" />
         ) : (
@@ -168,6 +170,7 @@ export function Mapa() {
                   <div className="mb-2">
                     <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
                   </div>
+                  <ComentarioIncidente comentario={r.comentario_incidente} />
                   {r.estado === "reparado" && <EvidenciaReparacion reporte={r} />}
                   {r.estado === "pendiente" && (
                     <button

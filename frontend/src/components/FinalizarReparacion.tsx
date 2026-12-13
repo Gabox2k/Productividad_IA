@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { api } from "../services/api"
+import { archivoDeEjemplo, esDemo, fotoReparado } from "../services/demo"
 import type { Reporte } from "../types"
 
 // Mismos límites que valida el backend, para avisarle al trabajador antes de
@@ -20,7 +21,7 @@ export function FinalizarReparacion({
   const inputRef = useRef<HTMLInputElement>(null)
   const [foto, setFoto] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const [materiales, setMateriales] = useState("")
+  const [materiales, setMateriales] = useState(esDemo ? "Mezcla asfáltica y compactadora manual." : "")
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -48,16 +49,18 @@ export function FinalizarReparacion({
   }
 
   const materialesLimpios = materiales.trim()
-  const completo = foto !== null && materialesLimpios.length >= MIN_MATERIALES
+  const completo = (esDemo || foto !== null) && materialesLimpios.length >= MIN_MATERIALES
 
   async function manejarSubmit(e: FormEvent) {
     e.preventDefault()
-    if (!foto || !completo) return
+    if (!completo) return
 
     setEnviando(true)
     setError(null)
     try {
-      await api.marcarReparado(reporte.id, { foto, materiales: materialesLimpios })
+      const evidencia = esDemo ? await archivoDeEjemplo(fotoReparado) : foto
+      if (!evidencia) throw new Error("Elegí una foto de la reparación.")
+      await api.marcarReparado(reporte.id, { foto: evidencia, materiales: materialesLimpios })
       onListo()
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo registrar la reparación.")
@@ -74,7 +77,7 @@ export function FinalizarReparacion({
         <form onSubmit={manejarSubmit} className="mt-4 flex flex-col gap-4">
           <div>
             <label className="mb-1 block text-sm font-medium text-neutral-700">
-              Foto del bache reparado <span className="text-red-600">*</span>
+              {esDemo ? "Foto de reparación de ejemplo" : <>Foto del bache reparado <span className="text-red-600">*</span></>}
             </label>
             <input
               ref={inputRef}
@@ -86,7 +89,9 @@ export function FinalizarReparacion({
               className="hidden"
               onChange={(e) => elegirFoto(e.target.files?.[0] || null)}
             />
-            {previewUrl ? (
+            {esDemo ? (
+              <img src={fotoReparado} alt="Parche de asfalto después de la reparación" className="max-h-56 rounded-lg object-contain" />
+            ) : previewUrl ? (
               <div className="flex flex-col items-start gap-2">
                 <img src={previewUrl} alt="Bache reparado" className="max-h-56 rounded-lg object-contain" />
                 <button

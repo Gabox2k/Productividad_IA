@@ -1,4 +1,5 @@
 import { ConfirmarReparacion } from "../components/ConfirmarReparacion"
+import { ComentarioIncidente } from "../components/ComentarioIncidente"
 import { EstadoBadge, SeverityBadge } from "../components/SeverityBadge"
 import { StatCard } from "../components/StatCard"
 import { useReportesCiudadanos } from "../hooks/useReportesCiudadanos"
@@ -55,7 +56,10 @@ export function MisReportes() {
                       <td className="px-5 py-3 whitespace-nowrap text-neutral-600">
                         {new Date(r.creado_en).toLocaleDateString("es-PY")}
                       </td>
-                      <td className="px-5 py-3 text-neutral-900">{r.direccion}</td>
+                      <td className="px-5 py-3 text-neutral-900">
+                        {r.direccion}
+                        <ComentarioIncidente comentario={r.comentario_incidente} />
+                      </td>
                       <td className="px-5 py-3">
                         <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
                       </td>

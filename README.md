@@ -81,6 +81,43 @@ Abrí `http://localhost:5173` en el navegador.
 
 ## Build de producción
 
+### Demo para GitHub Pages
+
+En GitHub Pages podés crear una cuenta ciudadana, ubicar el bache en el mapa y tomar una foto con el celular o elegirla de la galería. La cuenta, los reportes y las fotos originales se conservan en ese navegador. Los perfiles y las fotos de ejemplo permiten recorrer el ciclo de reparación con datos simulados.
+
+El análisis de fotos propias usa la dirección pública del Worker en `frontend/.env.pages`. Al enviar el formulario, el navegador manda una copia JPEG reducida de la imagen, sin los metadatos del archivo. Junto con la foto viajan la dirección, la ubicación y el comentario; la cuenta queda en el dispositivo. Si el modelo detecta un bache, el reporte conserva la estimación de peligrosidad y además queda en el buzón del Worker hasta que el servidor local lo copie (ver «Reportes de GitHub Pages en el servidor local»). Si la imagen se rechaza o se agota el cupo, la foto queda en el formulario para volver a intentar. Una compilación con `VITE_ANALISIS_BACHES_URL` vacía guarda las fotos propias con el estado «Sin evaluar».
+
+Para publicar con el análisis habilitado, usá una cuenta de Cloudflare con Workers Free. Desde la raíz del repositorio, en PowerShell:
+
+```powershell
+npx wrangler@4 login
+npx wrangler@4 deploy --config cloudflare/wrangler.jsonc
+# Copiá la URL HTTPS del Worker que devuelve el despliegue y agregá /analizar.
+$env:VITE_ANALISIS_BACHES_URL = 'https://analizador-baches-ia.<subdominio>.workers.dev/analizar'
+npm --prefix frontend run build:pages
+```
+
+El Worker usa Gemma en Workers AI y comparte los criterios de peligrosidad con el servidor local. El cupo gratuito mide procesamiento y se renueva todos los días a las 00:00 UTC (21:00 en Paraguay). [Modelo de visión](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/) · [Cupo de Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+
+#### Reportes de GitHub Pages en el servidor local
+
+El Worker guarda en un Durable Object (`Buzon`) cada reporte de Pages en el que detectó un bache. Al arrancar con `npm start`, el backend revisa ese buzón cada 30 segundos, copia los reportes nuevos a `backend/data/app.db` con su foto y los borra del buzón. Quedan a nombre de la cuenta «Vecinos (GitHub Pages)», con estado pendiente, y los trabajadores los ven en el mapa como cualquier otro reporte. El buzón acepta hasta 300 reportes sin copiar.
+
+La sincronización usa una clave compartida. Generá una, cargala en el Worker y agregá las dos variables a `backend/.env`:
+
+```powershell
+npx wrangler@4 secret put SYNC_TOKEN --config cloudflare/wrangler.jsonc
+# backend/.env
+# PAGES_BUZON_URL=https://analizador-baches-ia.<subdominio>.workers.dev
+# PAGES_SYNC_TOKEN=<la misma clave>
+```
+
+Sin esas variables el servidor arranca igual y solo avisa que la sincronización está desactivada.
+
+Desde la raíz del proyecto, `npm --prefix frontend run build:pages` genera el sitio en `frontend/dist-pages/`. Se publica el contenido de esa carpeta en la raíz de la rama que GitHub Pages tiene configurada como fuente (actualmente `gabo`). La navegación usa enlaces con `#` para que funcionen al abrirlos directamente en el celular.
+
+### Aplicación con servidor
+
 ```bash
 cd frontend
 npm run build

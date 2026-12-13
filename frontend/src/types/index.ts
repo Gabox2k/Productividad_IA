@@ -25,6 +25,7 @@ export interface Reporte {
   profundidad_estimada: string | null
   ubicacion_en_via: string | null
   descripcion: string | null
+  comentario_incidente?: string | null
   riesgos: string | null
   recomendacion: string | null
   estado: Estado

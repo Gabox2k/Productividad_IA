@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react"
-import type { Coordenadas } from "../utils/distancia"
+import { useEffect, useState } from "react"
+import { useAuth } from "../context/AuthContext"
+import { coordenadasDelGPS, type Coordenadas } from "../utils/distancia"
+import { esDemo, perfiles, ubicacionDemo } from "../services/demo"
 
 function mensajeError(err: GeolocationPositionError): string {
   if (err.code === err.PERMISSION_DENIED) {
@@ -14,29 +16,32 @@ function mensajeError(err: GeolocationPositionError): string {
 // Sigue la posición del dispositivo mientras el componente esté montado
 // (a diferencia de un pedido puntual con getCurrentPosition).
 export function useUbicacionEnVivo() {
+  const { usuario } = useAuth()
+  const usarEjemplo = esDemo && Object.values(perfiles).some(perfil => perfil.id === usuario?.id)
+  const usarGPS = Boolean(usuario) && !usarEjemplo
   const [ubicacion, setUbicacion] = useState<Coordenadas | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const watchIdRef = useRef<number | null>(null)
 
   useEffect(() => {
+    if (!usarGPS) return
     if (!navigator.geolocation) {
       setError("Tu navegador no soporta geolocalización.")
       return
     }
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
+    const watchId = navigator.geolocation.watchPosition(
       (posicion) => {
-        setError(null)
-        setUbicacion({ lat: posicion.coords.latitude, lon: posicion.coords.longitude })
+        const coords = coordenadasDelGPS(posicion.coords)
+        setUbicacion(coords)
+        setError(coords ? null : "El GPS devolvió coordenadas inválidas.")
       },
       (err) => setError(mensajeError(err)),
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
     )
 
-    return () => {
-      if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
-    }
-  }, [])
+    return () => navigator.geolocation.clearWatch(watchId)
+  }, [usarGPS])
 
+  if (usarEjemplo) return { ubicacion: ubicacionDemo, error: null }
   return { ubicacion, error }
 }

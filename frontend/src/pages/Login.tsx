@@ -2,9 +2,11 @@ import { useState, type FormEvent } from "react"
 import { Link, Navigate, useNavigate } from "react-router-dom"
 import { INICIO_POR_ROL } from "../components/RequireRole"
 import { useAuth } from "../context/AuthContext"
+import { esDemo } from "../services/demo"
+import { AccesoDemo } from "../components/AccesoDemo"
 
 export function Login() {
-  const { usuario, login } = useAuth()
+  const { usuario, avisoSesion, login } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -38,11 +40,15 @@ export function Login() {
         </div>
 
         <h2 className="mb-4 text-xl font-semibold text-neutral-900">Iniciar sesión</h2>
+        {esDemo && <p className="mb-4 text-sm text-neutral-600">Entrá con la cuenta que creaste en este navegador.</p>}
+        {avisoSesion && <p role="status" className="mb-4 text-sm text-neutral-600">{avisoSesion}</p>}
 
         <form onSubmit={manejarSubmit} className="flex flex-col gap-4">
           <div>
-            <label className="mb-1 block text-sm font-medium text-neutral-700">Email</label>
+            <label htmlFor="login-email" className="mb-1 block text-sm font-medium text-neutral-700">Email</label>
             <input
+              id="login-email"
+              autoComplete="username"
               type="email"
               required
               value={email}
@@ -52,8 +58,10 @@ export function Login() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-neutral-700">Contraseña</label>
+            <label htmlFor="login-password" className="mb-1 block text-sm font-medium text-neutral-700">Contraseña</label>
             <input
+              id="login-password"
+              autoComplete="current-password"
               type="password"
               required
               value={password}
@@ -77,9 +85,10 @@ export function Login() {
         <p className="mt-5 text-center text-sm text-neutral-500">
           ¿No tenés cuenta?{" "}
           <Link to="/registro" className="font-semibold text-neutral-900 underline">
-            Registrate
+            Crear mi cuenta
           </Link>
         </p>
+        {esDemo && <AccesoDemo />}
       </div>
     </div>
   )

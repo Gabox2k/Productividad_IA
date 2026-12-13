@@ -1,7 +1,10 @@
 import type { Reporte, RespuestaReparacion, Rol, Ruta, Usuario, UsuarioAdmin } from "../types"
 import type { Coordenadas } from "../utils/distancia"
 
-const TOKEN_KEY = "token"
+import { apiDemo, cerrarSesionDemo, clavePerfilDemo, esDemo } from "./demo"
+
+export const TOKEN_KEY = esDemo ? clavePerfilDemo : "token"
+export const SESION_INVALIDA = "sesion-invalida"
 
 export function obtenerToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
@@ -12,7 +15,8 @@ export function guardarToken(token: string) {
 }
 
 export function borrarToken() {
-  localStorage.removeItem(TOKEN_KEY)
+  if (esDemo) cerrarSesionDemo()
+  else localStorage.removeItem(TOKEN_KEY)
 }
 
 export class ApiError extends Error {
@@ -24,41 +28,45 @@ export class ApiError extends Error {
   }
 }
 
-// Rutas relativas: en dev, el proxy de Vite las reenvía a localhost:5000;
-// en producción, Express sirve el frontend y la API desde el mismo origen.
-async function pedido<T>(url: string, opciones: RequestInit = {}): Promise<T> {
-  const token = obtenerToken()
+async function pedido<T>(url: string, opciones: RequestInit = {}, autenticado = true): Promise<T> {
+  const token = autenticado ? obtenerToken() : null
   const headers = new Headers(opciones.headers)
   if (token) headers.set("Authorization", `Bearer ${token}`)
 
-  const res = await fetch(url, { ...opciones, headers })
-
-  if (res.status === 401) {
-    borrarToken()
+  let res: Response
+  try {
+    res = await fetch(url, { ...opciones, headers })
+  } catch (err) {
+    if (err instanceof TypeError) throw new ApiError("No se pudo conectar con el servidor. Volvé a intentar.", 0)
+    throw err
   }
 
   let data: unknown = null
   try {
     data = await res.json()
   } catch {
-    // respuesta sin cuerpo JSON
+    if (res.ok) throw new ApiError("El servidor devolvió una respuesta inesperada.", 502)
   }
 
   if (!res.ok) {
     const mensaje = (data as { error?: string } | null)?.error || "Ocurrió un error inesperado."
+    if (res.status === 401 && token && token === obtenerToken()) {
+      borrarToken()
+      window.dispatchEvent(new CustomEvent(SESION_INVALIDA, { detail: mensaje }))
+    }
     throw new ApiError(mensaje, res.status)
   }
 
   return data as T
 }
 
-export const api = {
+const apiReal = {
   login(email: string, password: string) {
     return pedido<{ token: string; usuario: Usuario }>("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
-    })
+    }, false)
   },
 
   registro(nombre: string, email: string, password: string) {
@@ -66,17 +74,18 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ nombre, email, password }),
-    })
+    }, false)
   },
 
   me() {
     return pedido<Usuario>("/api/auth/me")
   },
 
-  crearReporte(direccion: string, archivo: File, ubicacionGPS?: { lat: number; lon: number }) {
+  crearReporte(direccion: string, archivo: File, ubicacionGPS?: { lat: number; lon: number }, comentarioIncidente?: string) {
     const formData = new FormData()
     formData.append("direccion", direccion)
     formData.append("archivo", archivo)
+    if (comentarioIncidente) formData.append("comentario_incidente", comentarioIncidente)
     if (ubicacionGPS) {
       formData.append("latitud", String(ubicacionGPS.lat))
       formData.append("longitud", String(ubicacionGPS.lon))
@@ -159,3 +168,5 @@ export const api = {
     })
   },
 }
+
+export const api: typeof apiReal = esDemo ? apiDemo : apiReal
