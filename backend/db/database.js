@@ -35,6 +35,7 @@ db.exec(`
     profundidad_estimada  TEXT,
     ubicacion_en_via      TEXT,
     descripcion           TEXT,
+    comentario_incidente  TEXT,
     riesgos               TEXT,
     recomendacion         TEXT,
     estado                TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente','reparado')),
@@ -72,10 +73,27 @@ if (esquemaUsuarios && !esquemaUsuarios.sql.includes("trabajador")) {
   db.pragma("foreign_keys = ON")
 }
 
+// Un cambio de rol invalida en la misma transacción las sesiones anteriores,
+// tanto desde la web como desde el script de promoción.
+if (!db.prepare("PRAGMA table_info(usuarios)").all().some(c => c.name === "version_sesion")) {
+  db.exec("ALTER TABLE usuarios ADD COLUMN version_sesion INTEGER NOT NULL DEFAULT 0")
+}
+db.exec(`
+  CREATE TRIGGER IF NOT EXISTS invalidar_sesiones_al_cambiar_rol
+  AFTER UPDATE OF rol ON usuarios
+  WHEN NEW.rol <> OLD.rol
+  BEGIN
+    UPDATE usuarios SET version_sesion = OLD.version_sesion + 1 WHERE id = NEW.id;
+  END;
+`)
+
+const columnasReportes = db.prepare("PRAGMA table_info(reportes_baches)").all().map((c) => c.name)
+if (!columnasReportes.includes("comentario_incidente")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN comentario_incidente TEXT")
+}
+
 // Migración: reclamo temporal de "en progreso" para el modo seguimiento del
 // trabajador (evita que dos trabajadores apunten al mismo bache a la vez).
-// Son columnas nuevas y nulleables, no hace falta recrear la tabla.
-const columnasReportes = db.prepare("PRAGMA table_info(reportes_baches)").all().map((c) => c.name)
 if (!columnasReportes.includes("en_progreso_por")) {
   db.exec("ALTER TABLE reportes_baches ADD COLUMN en_progreso_por INTEGER")
 }
@@ -99,5 +117,12 @@ if (!columnasReportes.includes("reparacion_materiales")) {
 if (!columnasReportes.includes("reparacion_confirmada")) {
   db.exec("ALTER TABLE reportes_baches ADD COLUMN reparacion_confirmada INTEGER NOT NULL DEFAULT 0 CHECK (reparacion_confirmada IN (0, 1))")
 }
+
+// Migración: reportes copiados desde el buzón de GitHub Pages. El índice único
+// evita importar dos veces el mismo reporte si se corta la conexión al borrarlo.
+if (!columnasReportes.includes("origen_pages_id")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN origen_pages_id TEXT")
+}
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_reportes_origen_pages ON reportes_baches(origen_pages_id) WHERE origen_pages_id IS NOT NULL")
 
 module.exports = db

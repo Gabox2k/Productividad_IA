@@ -1,6 +1,7 @@
 import L from "leaflet"
+import { esDemo } from "../services/demo"
 import { useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react"
-import { CircleMarker, MapContainer, Polyline, Popup, TileLayer, useMap } from "react-leaflet"
+import { CircleMarker, MapContainer, Polyline, Popup, TileLayer, useMap, useMapEvents } from "react-leaflet"
 import type { Coordenadas } from "../utils/distancia"
 
 export interface MapPoint {
@@ -21,6 +22,33 @@ export interface EnfoqueMapa {
   id: string | number
   lat: number
   lon: number
+}
+
+function SeleccionarPunto({ alElegir, punto }: {
+  alElegir: (coords: Coordenadas) => void
+  punto?: MapPoint
+}) {
+  function elegir(punto: L.LatLng) {
+    const { lat, lng } = punto.wrap()
+    alElegir({ lat, lon: lng })
+  }
+  const mapa = useMapEvents({
+    click: (evento) => elegir(evento.latlng),
+    keydown: ({ originalEvent }) => {
+      if (originalEvent.key === "Enter" && originalEvent.target === mapa.getContainer()) {
+        originalEvent.preventDefault()
+        elegir(mapa.getCenter())
+      }
+    },
+  })
+  const lat = punto?.lat
+  const lon = punto?.lon
+  useEffect(() => {
+    if (lat !== undefined && lon !== undefined && !mapa.getBounds().contains([lat, lon])) {
+      mapa.setView([lat, lon], 15)
+    }
+  }, [mapa, lat, lon])
+  return null
 }
 
 const ASUNCION: [number, number] = [-25.2637, -57.5759]
@@ -181,6 +209,7 @@ export function ReportMap({
   errorUbicacion,
   enfoque,
   ruta,
+  alElegirPunto,
 }: {
   puntos: MapPoint[]
   miUbicacion?: Coordenadas | null
@@ -188,6 +217,7 @@ export function ReportMap({
   errorUbicacion?: string | null
   enfoque?: EnfoqueMapa | null
   ruta?: [number, number][]
+  alElegirPunto?: (coords: Coordenadas) => void
 }) {
   const coords = useMemo<[number, number][]>(() => puntos.map((p) => [p.lat, p.lon]), [puntos])
   const objetivo = puntos.find((p) => p.destacado)
@@ -223,11 +253,12 @@ export function ReportMap({
   )
 
   return (
-    <MapContainer center={ASUNCION} zoom={12} className="h-full w-full">
+    <MapContainer center={ASUNCION} zoom={12} zoomAnimation={!esDemo} className="h-full w-full">
       <TileLayer
         attribution="&copy; OpenStreetMap contributors"
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
+      {alElegirPunto && <SeleccionarPunto alElegir={alElegirPunto} punto={puntos[0]} />}
       <AjustarVista
         puntos={coords}
         miUbicacion={miUbicacion}

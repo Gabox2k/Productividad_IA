@@ -2,9 +2,10 @@ import { useState, type FormEvent } from "react"
 import { Link, Navigate, useNavigate } from "react-router-dom"
 import { INICIO_POR_ROL } from "../components/RequireRole"
 import { useAuth } from "../context/AuthContext"
+import { esDemo } from "../services/demo"
 
 export function Registro() {
-  const { usuario, registro } = useAuth()
+  const { usuario, registro, login } = useAuth()
   const navigate = useNavigate()
   const [nombre, setNombre] = useState("")
   const [email, setEmail] = useState("")
@@ -22,7 +23,12 @@ export function Registro() {
     setCargando(true)
     try {
       await registro(nombre, email, password)
-      navigate("/login")
+      if (esDemo) {
+        await login(email, password)
+        navigate("/reportar", { replace: true })
+      } else {
+        navigate("/login")
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo crear la cuenta.")
     } finally {
@@ -39,11 +45,18 @@ export function Registro() {
         </div>
 
         <h2 className="mb-4 text-xl font-semibold text-neutral-900">Crear cuenta</h2>
+        {esDemo && (
+          <p className="mb-4 text-sm text-neutral-600">
+            Tu cuenta y tus reportes se guardan en este navegador. Elegí una contraseña exclusiva para esta demo.
+          </p>
+        )}
 
         <form onSubmit={manejarSubmit} className="flex flex-col gap-4">
           <div>
-            <label className="mb-1 block text-sm font-medium text-neutral-700">Nombre</label>
+            <label htmlFor="registro-nombre" className="mb-1 block text-sm font-medium text-neutral-700">Nombre</label>
             <input
+              id="registro-nombre"
+              autoComplete="name"
               type="text"
               required
               value={nombre}
@@ -53,8 +66,10 @@ export function Registro() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-neutral-700">Email</label>
+            <label htmlFor="registro-email" className="mb-1 block text-sm font-medium text-neutral-700">Email</label>
             <input
+              id="registro-email"
+              autoComplete="username"
               type="email"
               required
               value={email}
@@ -64,8 +79,10 @@ export function Registro() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-neutral-700">Contraseña</label>
+            <label htmlFor="registro-password" className="mb-1 block text-sm font-medium text-neutral-700">Contraseña</label>
             <input
+              id="registro-password"
+              autoComplete="new-password"
               type="password"
               required
               minLength={6}

@@ -3,6 +3,8 @@ import { Navigate, Outlet } from "react-router-dom"
 import { useAuth } from "../context/AuthContext"
 import { Sidebar } from "./Sidebar"
 
+import { esDemo } from "../services/demo"
+
 export function AppLayout() {
   const { usuario, cargando } = useAuth()
   const [sidebarAbierto, setSidebarAbierto] = useState(false)
@@ -30,7 +32,7 @@ export function AppLayout() {
               <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5M3.75 17.25h16.5" />
             </svg>
           </button>
-          <span className="text-base font-bold text-neutral-900">Analizador de Baches</span>
+          <span className="text-base font-bold text-neutral-900">Analizador de Baches{esDemo && " · Demo"}</span>
         </header>
 
         <main className="min-w-0 flex-1 overflow-y-auto p-4 lg:p-8">

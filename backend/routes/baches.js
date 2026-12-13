@@ -4,7 +4,7 @@ const path = require("path")
 const fs = require("fs")
 const crypto = require("crypto")
 const { analizarBache } = require("../services/bacheService")
-const { geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta } = require("../services/geoService")
+const { leerCoordenadas, geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta } = require("../services/geoService")
 const reportesRepo = require("../db/reportesRepo")
 const { requireAuth, requireStaff } = require("../middleware/auth")
 
@@ -83,6 +83,8 @@ function extensionDe(archivo) {
 // no pueda despachar el campo con "ok", pero sin convertirlo en un informe.
 const MIN_MATERIALES = 5
 const MAX_MATERIALES = 500
+const ERROR_GPS = "La latitud debe estar entre -90 y 90 y la longitud entre -180 y 180."
+const MAX_COMENTARIO_INCIDENTE = 500
 
 function shapeReporte(row) {
   return {
@@ -112,6 +114,10 @@ function shapeReporte(row) {
     ...(row.usuario_nombre ? { usuario_nombre: row.usuario_nombre, usuario_email: row.usuario_email } : {}),
     ...(row.reparado_por_nombre ? { reparado_por_nombre: row.reparado_por_nombre } : {}),
   }
+}
+
+function shapeReportePrivado(row) {
+  return { ...shapeReporte(row), comentario_incidente: row.comentario_incidente }
 }
 
 router.post("/baches", requireAuth, (req, res) => {
@@ -145,6 +151,19 @@ async function procesarReporte(req, res, archivo) {
     return res.status(400).json({ error: "La dirección es obligatoria." })
   }
 
+  const comentario = req.body.comentario_incidente ?? ""
+  if (typeof comentario !== "string" || comentario.length > MAX_COMENTARIO_INCIDENTE) {
+    borrarSiExiste(archivo.path)
+    return res.status(400).json({ error: `El comentario del incidente debe ser un texto de hasta ${MAX_COMENTARIO_INCIDENTE} caracteres.` })
+  }
+
+  const { latitud, longitud } = req.body
+  const gps = leerCoordenadas(latitud, longitud)
+  if ((latitud !== undefined || longitud !== undefined) && !gps) {
+    borrarSiExiste(archivo.path)
+    return res.status(400).json({ error: ERROR_GPS })
+  }
+
   const nombreOriginal = archivo.originalname || ""
   const esVideo = VIDEO_EXTS.test(nombreOriginal) || archivo.mimetype.startsWith("video/")
   const rutaArchivo = path.resolve(archivo.path)
@@ -156,16 +175,7 @@ async function procesarReporte(req, res, archivo) {
     return res.status(422).json({ error: "Esto no es un bache." })
   }
 
-  // Si el frontend ya mandó coordenadas GPS precisas (geolocalización del
-  // celular), se usan directamente y se evita re-geocodificar la dirección
-  // escrita/derivada, que podría ubicar el punto de forma menos exacta.
-  const latGPS = parseFloat(req.body.latitud)
-  const lonGPS = parseFloat(req.body.longitud)
-  const tieneCoordenadasGPS = !Number.isNaN(latGPS) && !Number.isNaN(lonGPS)
-
-  const ubicacion = tieneCoordenadasGPS
-    ? { lat: latGPS, lon: lonGPS }
-    : await geocodificarDireccion(direccion)
+  const ubicacion = gps ?? await geocodificarDireccion(direccion)
 
   if (!ubicacion) {
     borrarSiExiste(archivo.path)
@@ -192,22 +202,22 @@ async function procesarReporte(req, res, archivo) {
     profundidad_estimada: analisis.profundidad_estimada ?? null,
     ubicacion_en_via: analisis.ubicacion_en_via ?? null,
     descripcion: analisis.descripcion ?? null,
+    comentario_incidente: comentario.trim() || null,
     riesgos: analisis.riesgos ?? null,
     recomendacion: analisis.recomendacion ?? null,
   })
 
-  res.status(201).json(shapeReporte(reporte))
+  res.status(201).json(shapeReportePrivado(reporte))
 }
 
 router.get("/baches/direccion-actual", requireAuth, async (req, res) => {
-  const lat = parseFloat(req.query.lat)
-  const lon = parseFloat(req.query.lon)
-  if (Number.isNaN(lat) || Number.isNaN(lon)) {
-    return res.status(400).json({ error: "Coordenadas inválidas." })
+  const gps = leerCoordenadas(req.query.lat, req.query.lon)
+  if (!gps) {
+    return res.status(400).json({ error: ERROR_GPS })
   }
 
   try {
-    const direccion = await direccionDesdeCoordenadas(lat, lon)
+    const direccion = await direccionDesdeCoordenadas(gps.lat, gps.lon)
     res.json({ direccion })
   } catch (err) {
     console.error("Error en /api/baches/direccion-actual:", err)
@@ -218,17 +228,14 @@ router.get("/baches/direccion-actual", requireAuth, async (req, res) => {
 // Ruta óptima para el personal de mantenimiento hacia un bache: solo
 // admin/trabajador la necesitan para su flujo de reparación.
 router.get("/baches/ruta", requireStaff, async (req, res) => {
-  const origenLat = parseFloat(req.query.origenLat)
-  const origenLon = parseFloat(req.query.origenLon)
-  const destinoLat = parseFloat(req.query.destinoLat)
-  const destinoLon = parseFloat(req.query.destinoLon)
-
-  if ([origenLat, origenLon, destinoLat, destinoLon].some(Number.isNaN)) {
-    return res.status(400).json({ error: "Coordenadas de origen o destino inválidas." })
+  const origen = leerCoordenadas(req.query.origenLat, req.query.origenLon)
+  const destino = leerCoordenadas(req.query.destinoLat, req.query.destinoLon)
+  if (!origen || !destino) {
+    return res.status(400).json({ error: `Coordenadas de ${origen ? "destino" : "origen"} inválidas. ${ERROR_GPS}` })
   }
 
   try {
-    const ruta = await obtenerRuta({ lat: origenLat, lon: origenLon }, { lat: destinoLat, lon: destinoLon })
+    const ruta = await obtenerRuta(origen, destino)
     if (!ruta) {
       return res.status(422).json({ error: "No se encontró una ruta hacia ese bache." })
     }
@@ -249,12 +256,12 @@ router.get("/baches/publicos", requireAuth, (req, res) => {
 
 router.get("/baches/mis-reportes", requireAuth, (req, res) => {
   const reportes = reportesRepo.listarPorUsuario(req.usuario.id)
-  res.json(reportes.map(shapeReporte))
+  res.json(reportes.map(shapeReportePrivado))
 })
 
 router.get("/baches/todos", requireStaff, (req, res) => {
   const reportes = reportesRepo.listarTodos()
-  res.json(reportes.map(shapeReporte))
+  res.json(reportes.map(shapeReportePrivado))
 })
 
 // Reclama (o renueva) un bache como "en progreso" para el modo seguimiento:
@@ -267,7 +274,7 @@ router.post("/baches/:id/reclamar", requireStaff, (req, res) => {
   if (!reporte) {
     return res.status(409).json({ error: "Otro trabajador ya está atendiendo este bache." })
   }
-  res.json(shapeReporte(reporte))
+  res.json(shapeReportePrivado(reporte))
 })
 
 router.post("/baches/:id/liberar", requireStaff, (req, res) => {
@@ -343,7 +350,7 @@ async function procesarReparacion(req, res, foto) {
   if (!reporte) {
     return res.status(404).json({ error: "Reporte no encontrado." })
   }
-  res.json(shapeReporte(reporte))
+  res.json(shapeReportePrivado(reporte))
 }
 
 function responderReparacion(guardarRespuesta) {

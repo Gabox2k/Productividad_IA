@@ -19,4 +19,6 @@ if (!usuario) {
 
 usuariosRepo.promoverAdmin(email)
 console.log(`Listo: "${email}" ahora es admin.`)
-console.log("Si esa cuenta ya tenía una sesión iniciada, debe cerrar sesión y volver a entrar para que se aplique.")
+if (usuario.rol !== "admin") {
+  console.log("Las sesiones anteriores se invalidaron. Volvé a iniciar sesión con el nuevo rol.")
+}

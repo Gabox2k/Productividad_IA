@@ -9,7 +9,7 @@ const router = express.Router()
 
 function firmarToken(usuario) {
   return jwt.sign(
-    { id: usuario.id, email: usuario.email, rol: usuario.rol },
+    { id: usuario.id, email: usuario.email, rol: usuario.rol, version_sesion: usuario.version_sesion },
     process.env.JWT_SECRET,
     { expiresIn: "7d" }
   )
@@ -46,16 +46,18 @@ router.post("/auth/login", async (req, res) => {
     const email = (req.body.email || "").trim().toLowerCase()
     const password = req.body.password || ""
 
-    const usuario = usuariosRepo.buscarPorEmail(email)
-    if (!usuario) {
+    const credenciales = usuariosRepo.buscarPorEmail(email)
+    if (!credenciales) {
       return res.status(401).json({ error: "Credenciales inválidas." })
     }
 
-    const passwordOk = await bcrypt.compare(password, usuario.password_hash)
+    const passwordOk = await bcrypt.compare(password, credenciales.password_hash)
     if (!passwordOk) {
       return res.status(401).json({ error: "Credenciales inválidas." })
     }
 
+    const usuario = usuariosRepo.buscarPorId(credenciales.id)
+    if (!usuario) return res.status(401).json({ error: "Credenciales inválidas." })
     const token = firmarToken(usuario)
     res.json({
       token,
@@ -68,11 +70,7 @@ router.post("/auth/login", async (req, res) => {
 })
 
 router.get("/auth/me", requireAuth, (req, res) => {
-  const usuario = usuariosRepo.buscarPorId(req.usuario.id)
-  if (!usuario) {
-    return res.status(401).json({ error: "Sesión inválida." })
-  }
-  res.json({ id: usuario.id, nombre: usuario.nombre, email: usuario.email, rol: usuario.rol })
+  res.json(req.usuario)
 })
 
 module.exports = router

@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken")
+const usuariosRepo = require("../db/usuariosRepo")
 
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || ""
@@ -8,13 +9,23 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: "No autenticado." })
   }
 
+  let payload
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET)
-    req.usuario = { id: payload.id, email: payload.email, rol: payload.rol }
-    next()
+    payload = jwt.verify(token, process.env.JWT_SECRET)
   } catch {
     return res.status(401).json({ error: "Sesión inválida o expirada." })
   }
+
+  const usuario = Number.isSafeInteger(payload?.id) && usuariosRepo.buscarPorId(payload.id)
+  if (!usuario) return res.status(401).json({ error: "Sesión inválida." })
+
+  // Los tokens anteriores a la migración pertenecen a la versión inicial.
+  const version = payload.version_sesion === undefined ? 0 : payload.version_sesion
+  if (version !== usuario.version_sesion || payload.rol !== usuario.rol) {
+    return res.status(401).json({ error: "Tu rol cambió. Volvé a iniciar sesión." })
+  }
+  req.usuario = { id: usuario.id, nombre: usuario.nombre, email: usuario.email, rol: usuario.rol }
+  next()
 }
 
 // Middleware genérico: solo deja pasar a los roles indicados.

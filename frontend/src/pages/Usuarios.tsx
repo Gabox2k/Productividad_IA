@@ -3,6 +3,8 @@ import { useAuth } from "../context/AuthContext"
 import { api } from "../services/api"
 import type { Rol, UsuarioAdmin } from "../types"
 
+import { esDemo, perfiles } from "../services/demo"
+
 const ETIQUETA_ROL: Record<Rol, string> = {
   usuario: "Usuario",
   trabajador: "Trabajador",
@@ -76,7 +78,7 @@ export function Usuarios() {
                       <td className="px-5 py-3">
                         <select
                           value={u.rol}
-                          disabled={esUnoMismo || actualizandoId === u.id}
+                          disabled={esUnoMismo || actualizandoId === u.id || (esDemo && Object.values(perfiles).some(p => p.id === u.id))}
                           onChange={(e) => cambiarRol(u.id, e.target.value as Rol)}
                           className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-sm font-medium text-neutral-900 outline-none focus:border-neutral-900 disabled:opacity-50"
                         >

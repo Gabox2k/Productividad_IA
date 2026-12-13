@@ -1,6 +1,8 @@
 import { NavLink } from "react-router-dom"
 import { useAuth } from "../context/AuthContext"
 
+import { esDemo } from "../services/demo"
+
 const iconos = {
   nuevo: "M12 4.5v15m7.5-7.5h-15",
   mis: "M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z",
@@ -108,14 +110,14 @@ export function Sidebar({ abierto, onCerrar }: { abierto: boolean; onCerrar: () 
             </div>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-neutral-900">{usuario?.nombre}</p>
-              <p className="truncate text-xs capitalize text-neutral-500">{usuario?.rol}</p>
+              <p className="truncate text-xs capitalize text-neutral-500">{usuario?.rol}{esDemo && " · Demo"}</p>
             </div>
           </div>
           <button
             onClick={logout}
             className="w-full rounded-xl px-4 py-2 text-left text-sm font-medium text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
-            Cerrar sesión
+            {esDemo && usuario && usuario.id <= 3 ? "Cambiar de perfil" : "Cerrar sesión"}
           </button>
         </div>
       </aside>

@@ -5,6 +5,20 @@ const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 const OSRM_URL = "https://router.project-osrm.org/route/v1/driving"
 const USER_AGENT = "AnalizadorDeBaches/1.0 (uso local)"
 
+function leerGrados(valor) {
+  if (typeof valor === "number") return valor
+  if (typeof valor !== "string") return NaN
+  const texto = valor.trim()
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(texto) ? Number(texto) : NaN
+}
+
+function leerCoordenadas(latitud, longitud) {
+  const lat = leerGrados(latitud)
+  const lon = leerGrados(longitud)
+  if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) return null
+  return { lat, lon }
+}
+
 // Nominatim (OpenStreetMap) es gratuito y no requiere API key, pero exige un
 // User-Agent identificable y un máximo de 1 solicitud por segundo.
 async function geocodificarDireccion(direccion) {
@@ -17,9 +31,7 @@ async function geocodificarDireccion(direccion) {
   })
 
   const resultado = respuesta.data?.[0]
-  if (!resultado) return null
-
-  return { lat: parseFloat(resultado.lat), lon: parseFloat(resultado.lon) }
+  return resultado ? leerCoordenadas(resultado.lat, resultado.lon) : null
 }
 
 // Geocodificación inversa: convierte coordenadas GPS (del celular) en una
@@ -56,4 +68,4 @@ async function obtenerRuta(origen, destino) {
   }
 }
 
-module.exports = { geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta }
+module.exports = { leerCoordenadas, geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta }

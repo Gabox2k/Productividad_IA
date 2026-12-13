@@ -1,0 +1,16 @@
+{
+  "name": "analizador-baches-ia",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "ai": { "binding": "AI" },
+  "durable_objects": { "bindings": [{ "name": "BUZON", "class_name": "Buzon" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Buzon"] }],
+  "ratelimits": [
+    {
+      "name": "LIMITE_FOTOS",
+      "namespace_id": "702971",
+      "simple": { "limit": 6, "period": 60 }
+    }
+  ]
+}

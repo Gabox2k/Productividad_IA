@@ -10,14 +10,14 @@ function crear(reporte) {
     INSERT INTO reportes_baches (
       usuario_id, archivo_path, archivo_tipo, direccion, latitud, longitud,
       nivel_peligro, categoria, dimension_estimada, profundidad_estimada,
-      ubicacion_en_via, descripcion, riesgos, recomendacion
+      ubicacion_en_via, descripcion, riesgos, recomendacion, comentario_incidente
     ) VALUES (
       @usuario_id, @archivo_path, @archivo_tipo, @direccion, @latitud, @longitud,
       @nivel_peligro, @categoria, @dimension_estimada, @profundidad_estimada,
-      @ubicacion_en_via, @descripcion, @riesgos, @recomendacion
+      @ubicacion_en_via, @descripcion, @riesgos, @recomendacion, @comentario_incidente
     )
   `)
-  const info = stmt.run(reporte)
+  const info = stmt.run({ comentario_incidente: null, ...reporte })
   return buscarPorId(info.lastInsertRowid)
 }
 
