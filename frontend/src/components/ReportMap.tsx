@@ -247,9 +247,11 @@ export function ReportMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [firma]
   )
+  const miLat = miUbicacion?.lat
+  const miLon = miUbicacion?.lon
   const centroMiUbicacion = useMemo<[number, number] | null>(
-    () => (miUbicacion ? [miUbicacion.lat, miUbicacion.lon] : null),
-    [miUbicacion?.lat, miUbicacion?.lon]
+    () => (miLat !== undefined && miLon !== undefined ? [miLat, miLon] : null),
+    [miLat, miLon]
   )
 
   return (

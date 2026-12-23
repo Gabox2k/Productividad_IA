@@ -26,7 +26,7 @@ test("los cambios de rol revocan todas las sesiones de la cuenta", async (t) => 
     fs.rmSync(copia, { recursive: true, force: true })
   })
   for (const archivo of [
-    "db/database.js", "db/usuariosRepo.js", "middleware/auth.js",
+    "db/database.js", "db/usuariosRepo.js", "middleware/auth.js", "middleware/seguridad.js",
     "routes/auth.js", "routes/usuarios.js", "scripts/crear-admin.js",
   ]) {
     const destino = path.join(copia, archivo)

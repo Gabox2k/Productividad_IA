@@ -61,3 +61,48 @@ test("importa una sola vez los reportes del buzón de GitHub Pages y los borra d
   assert.equal(buzon.size, 0)
   assert.ok(!pedidos.includes(`GET /sincronizar/sin-uuid/foto`))
 })
+
+test("un reporte con problemas no traba la importación de los demás", async (t) => {
+  const backend = path.resolve(__dirname, "..")
+  const copia = fs.mkdtempSync(path.join(backend, ".prueba-pages-cola-"))
+  let db
+  t.after(() => {
+    if (db?.open) db.close()
+    fs.rmSync(copia, { recursive: true, force: true })
+  })
+  for (const archivo of ["db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js"]) {
+    fs.mkdirSync(path.dirname(path.join(copia, archivo)), { recursive: true })
+    fs.copyFileSync(path.join(backend, archivo), path.join(copia, archivo))
+  }
+  db = require(path.join(copia, "db/database.js"))
+  const { crearSincronizador } = require(path.join(copia, "services/sincronizacionPages.js"))
+
+  const analisis = {
+    nivel_peligro: 5, categoria: "MEDIO", dimension_estimada: "Chico", profundidad_estimada: "Leve",
+    ubicacion_en_via: "Borde", descripcion: "Bache.", riesgos: "Riesgo.", recomendacion: "Reparar.",
+  }
+  const reporte = (id) => ({ id, direccion: "Calle", latitud: -25.28, longitud: -57.63, analisis })
+  const noJpeg = "11111111-1111-4111-8111-111111111111"
+  const caido = "22222222-2222-4222-8222-222222222222"
+  const bueno = "33333333-3333-4333-8333-333333333333"
+  const buzon = new Map([noJpeg, caido, bueno].map((id) => [id, reporte(id)]))
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9])
+
+  async function fetch(url, opciones) {
+    const ruta = new URL(url).pathname
+    if (ruta === "/sincronizar") return Response.json({ reportes: [...buzon.values()] })
+    const [, , rid, extra] = ruta.split("/")
+    if (extra === "foto") {
+      if (rid === caido) return new Response("error", { status: 500 })
+      return new Response(rid === noJpeg ? Buffer.from("<html>") : jpeg)
+    }
+    buzon.delete(decodeURIComponent(rid))
+    return new Response(null, { status: 204 })
+  }
+  const { sincronizar } = crearSincronizador({ url: "https://buzon.example", token: "clave", fetch, registrar: { log() {}, warn() {} } })
+
+  assert.equal(await sincronizar(), 1)
+  // La foto inválida se descarta; el que falló por la red queda para reintentar.
+  assert.deepEqual([...buzon.keys()], [caido])
+  assert.deepEqual(db.prepare("SELECT origen_pages_id FROM reportes_baches").all(), [{ origen_pages_id: bueno }])
+})

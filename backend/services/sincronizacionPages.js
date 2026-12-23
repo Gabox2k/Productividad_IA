@@ -70,7 +70,12 @@ function crearSincronizador({ url, token, fetch: pedir = globalThis.fetch, regis
     const res = await pedido(`/${r.id}/foto`)
     if (res.status === 404) return false
     const foto = Buffer.from(await res.arrayBuffer())
-    if (foto.length < 4 || foto[0] !== 0xff || foto[1] !== 0xd8) throw new Error(`La foto del reporte ${r.id} no es un JPEG.`)
+    if (foto.length < 4 || foto[0] !== 0xff || foto[1] !== 0xd8) {
+      // Un reporte con una foto rota se descarta (y se borra del buzón): si
+      // tirara un error, quedaría trabando la cola para siempre.
+      registrar.warn(`Reporte ${r.id} de GitHub Pages descartado: la foto no es un JPEG.`)
+      return false
+    }
     const nombre = `${crypto.randomUUID()}.jpg`
     fs.mkdirSync(UPLOADS_DIR, { recursive: true })
     fs.writeFileSync(path.join(UPLOADS_DIR, nombre), foto)
@@ -92,7 +97,14 @@ function crearSincronizador({ url, token, fetch: pedir = globalThis.fetch, regis
     const { reportes = [] } = await (await pedido("")).json()
     let importados = 0
     for (const r of reportes) {
-      if (await importar(r)) importados++
+      try {
+        if (await importar(r)) importados++
+      } catch (err) {
+        // Un reporte que falla queda en el buzón para el próximo intento, pero
+        // no frena la importación de los demás.
+        registrar.warn(`No se pudo importar el reporte ${r?.id} de GitHub Pages:`, err.message)
+        continue
+      }
       if (typeof r?.id === "string") await pedido(`/${encodeURIComponent(r.id)}`, { method: "DELETE" })
     }
     if (importados) registrar.log(`Se importaron ${importados} reporte(s) desde GitHub Pages.`)
