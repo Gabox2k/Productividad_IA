@@ -23,11 +23,8 @@ const EXT_POR_MIME = {
   "image/gif": ".gif",
   "image/bmp": ".bmp",
 }
-const UPLOADS_DIR = path.resolve(__dirname, "../uploads_baches")
-// Ruta absoluta (antes era la cadena relativa "actualizar/", que multer
-// resolvía contra el cwd del proceso: si el servidor se arrancaba desde otro
-// directorio, la carpeta terminaba en un lugar distinto al esperado).
-const TEMP_DIR = path.resolve(__dirname, "../actualizar")
+// Rutas absolutas y configurables (ver config/rutas.js).
+const { UPLOADS_DIR, TEMP_DIR } = require("../config/rutas")
 
 function borrarSiExiste(rutaArchivo) {
   try {

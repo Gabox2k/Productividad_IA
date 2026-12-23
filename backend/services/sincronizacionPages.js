@@ -10,7 +10,7 @@ const { guardarImagen } = require("./archivosService")
 const reportesRepo = require("../db/reportesRepo")
 const usuariosRepo = require("../db/usuariosRepo")
 
-const UPLOADS_DIR = path.resolve(__dirname, "../uploads_baches")
+const { UPLOADS_DIR } = require("../config/rutas")
 const EMAIL_VECINOS = "vecinos-pages@baches.local"
 const CATEGORIAS = new Set(["BAJO", "MEDIO", "ALTO", "CRÍTICO", "CRITICO"])
 const DETALLES = ["dimension_estimada", "profundidad_estimada", "ubicacion_en_via", "descripcion", "riesgos", "recomendacion"]

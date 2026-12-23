@@ -22,12 +22,17 @@ backend/
   routes/
     auth.js             # /api/auth/registro, /login, /me
     baches.js            # /api/baches (crear, mis-reportes, todos, publicos, direccion-actual, :id/reparado, :id/confirmar-reparacion, :id/rechazar-reparacion)
+  config/rutas.js       # Carpetas de datos (DATA_DIR, UPLOADS_DIR, TEMP_DIR, BACKUP_DIR)
   services/
     bacheService.js     # Análisis con Ollama/LLaVA + extracción de frames de video
-    geoService.js        # Geocodificación de direcciones (Nominatim)
+    geoService.js        # Geocodificación (Nominatim) y rutas (OSRM), con caché y 1 consulta/s
+    archivosService.js   # Guarda fotos y videos sin metadatos
+    respaldo.js          # Respaldo diario de la base y las fotos
   scripts/
     crear-admin.js       # Promueve una cuenta existente a rol admin
-  uploads_baches/         # Fotos/videos persistidos de los reportes
+    respaldar.js         # Respaldo manual
+    limpiar-metadatos.js # Quita metadatos de archivos guardados antes
+  data/, uploads_baches/  # Base y fotos, si no se configuran otras carpetas
   server.js
 
 frontend/
@@ -61,7 +66,7 @@ frontend/
   ollama pull llava
   ollama serve
   ```
-- [ffmpeg](https://ffmpeg.org) instalado (solo necesario para reportes en video). La ruta al ejecutable está hardcodeada en `backend/services/bacheService.js` (constante `FFMPEG`); hay que actualizarla a la ruta local.
+- ffmpeg viene incluido con la dependencia `ffmpeg-static` (se usa para los reportes en video). Con `FFMPEG_PATH` en `backend/.env` se puede usar otro ejecutable.
 
 ## Instalación y uso en desarrollo
 
@@ -78,6 +83,23 @@ npm run dev
 ```
 
 Abrí `http://localhost:5173` en el navegador.
+
+### Configuración (`backend/.env`)
+
+| Variable | Para qué sirve |
+|----------|----------------|
+| `JWT_SECRET` | Clave para firmar las sesiones. Sin ella se genera una temporal y las sesiones se pierden al reiniciar. |
+| `DATA_DIR` | Carpeta de la base `app.db` (por defecto `backend/data`). |
+| `UPLOADS_DIR` | Carpeta de las fotos y videos (por defecto `backend/uploads_baches`). |
+| `TEMP_DIR` | Subidas en curso mientras se analizan (por defecto, la carpeta temporal del sistema). |
+| `BACKUP_DIR` | Si se define, el servidor respalda la base y las fotos al arrancar y una vez por día, y conserva las últimas 14 copias de la base. |
+| `PORT` | Puerto del servidor (por defecto 5000). |
+| `TRUST_PROXY` | Obligatoria detrás de nginx o Cloudflare, para que los límites de pedidos vean la IP real. |
+| `CORS_ORIGIN` | Orígenes que pueden llamar a la API desde otro dominio, separados por coma. |
+| `VOTOS_CONFIRMACION` | Votos de vecinos necesarios para confirmar o reabrir una reparación (por defecto 3). |
+| `NOMINATIM_USER_AGENT` | Identificación del despliegue ante Nominatim. |
+
+**No guardes la base ni las fotos en una carpeta sincronizada** (OneDrive, Dropbox, Google Drive): la sincronización bloquea y copia los archivos mientras se escriben y puede corromper la base SQLite. Poné `DATA_DIR` y `UPLOADS_DIR` en una carpeta local (por ejemplo `C:\Users\<usuario>\AppData\Local\AnalizadorBaches\`) y, si querés una copia en la nube, apuntá `BACKUP_DIR` a la carpeta sincronizada: los respaldos son archivos terminados y se sincronizan sin problema. `node scripts/respaldar.js` hace un respaldo en el momento.
 
 ## Build de producción
 
@@ -101,7 +123,7 @@ El Worker usa Gemma en Workers AI y comparte los criterios de peligrosidad con e
 
 #### Reportes de GitHub Pages en el servidor local
 
-El Worker guarda en un Durable Object (`Buzon`) cada reporte de Pages en el que detectó un bache. Al arrancar con `npm start`, el backend revisa ese buzón cada 30 segundos, copia los reportes nuevos a `backend/data/app.db` con su foto y los borra del buzón. Quedan a nombre de la cuenta «Vecinos (GitHub Pages)», con estado pendiente, y los trabajadores los ven en el mapa como cualquier otro reporte. El buzón acepta hasta 300 reportes sin copiar.
+El Worker guarda en un Durable Object (`Buzon`) cada reporte de Pages en el que detectó un bache. Al arrancar con `npm start`, el backend revisa ese buzón cada 30 segundos, copia los reportes nuevos a la base (`DATA_DIR`) con su foto y los borra del buzón. Quedan a nombre de la cuenta «Vecinos (GitHub Pages)», con estado pendiente, y los trabajadores los ven en el mapa como cualquier otro reporte. El buzón acepta hasta 300 reportes sin copiar.
 
 La sincronización usa una clave compartida. Generá una, cargala en el Worker y agregá las dos variables a `backend/.env`:
 

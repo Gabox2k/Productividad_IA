@@ -13,7 +13,8 @@ const sharp = require("sharp")
 const { argumentosVideo, FFMPEG } = require("../services/archivosService")
 
 const execFile = promisify(execFileCb)
-const UPLOADS_DIR = path.resolve(__dirname, "../uploads_baches")
+require("dotenv").config({ path: path.join(__dirname, "../.env"), quiet: true })
+const { UPLOADS_DIR } = require("../config/rutas")
 const IMAGENES = /\.(jpe?g|png|webp|gif)$/i
 const VIDEOS = /\.(mp4|mov|mkv|webm|avi|flv|wmv)$/i
 const aplicar = process.argv.includes("--aplicar")
@@ -61,7 +62,7 @@ function reemplazar(archivo, contenido) {
 
 async function main() {
   if (!fs.existsSync(UPLOADS_DIR)) {
-    console.log("No hay carpeta uploads_baches: nada que limpiar.")
+    console.log(`No existe ${UPLOADS_DIR}: nada que limpiar.`)
     return
   }
   let limpiados = 0

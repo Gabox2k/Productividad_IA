@@ -2,7 +2,7 @@ const Database = require("better-sqlite3")
 const fs = require("fs")
 const path = require("path")
 
-const DATA_DIR = path.resolve(__dirname, "../data")
+const { DATA_DIR } = require("../config/rutas")
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true })
 }

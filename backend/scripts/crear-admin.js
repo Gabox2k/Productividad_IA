@@ -2,6 +2,7 @@
 // que haga esto: es intencional, para que nadie se autoasigne el rol desde
 // la web. Uso: node scripts/crear-admin.js correo@ejemplo.com
 
+require("dotenv").config({ path: require("path").join(__dirname, "../.env"), quiet: true })
 const usuariosRepo = require("../db/usuariosRepo")
 
 const email = process.argv[2]

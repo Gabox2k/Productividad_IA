@@ -12,7 +12,7 @@ test("una reparación se decide con los votos de varios vecinos distintos", (t) 
     if (db?.open) db.close()
     fs.rmSync(copia, { recursive: true, force: true })
   })
-  for (const archivo of ["db/database.js", "db/reportesRepo.js"]) {
+  for (const archivo of ["config/rutas.js", "db/database.js", "db/reportesRepo.js"]) {
     fs.mkdirSync(path.dirname(path.join(copia, archivo)), { recursive: true })
     fs.copyFileSync(path.join(backend, archivo), path.join(copia, archivo))
   }

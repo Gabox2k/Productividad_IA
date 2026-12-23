@@ -1,5 +1,7 @@
 // Importar módulos necesarios
-require("dotenv").config()
+// Se busca el .env junto a este archivo, así funciona aunque el servidor se
+// arranque desde otra carpeta.
+require("dotenv").config({ path: require("path").join(__dirname, ".env"), quiet: true })
 const crypto = require("crypto")
 const express = require("express")
 const cors = require("cors")
@@ -15,6 +17,8 @@ const bachesRouter = require("./routes/baches")
 const usuariosRouter = require("./routes/usuarios")
 const { iniciarSincronizacionPages } = require("./services/sincronizacionPages")
 const { cabecerasSeguridad, cabecerasArchivosSubidos } = require("./middleware/seguridad")
+const { UPLOADS_DIR, DATA_DIR } = require("./config/rutas")
+const { iniciarRespaldos } = require("./services/respaldo")
 
 const app = express()
 app.disable("x-powered-by")
@@ -44,7 +48,7 @@ const FRONTEND_DIST = path.join(__dirname, "../frontend/dist")
 app.use(express.static(FRONTEND_DIST))
 
 // Servir las fotos/videos persistidos de los reportes de baches
-app.use("/archivos-baches", express.static(path.join(__dirname, "uploads_baches"), {
+app.use("/archivos-baches", express.static(UPLOADS_DIR, {
   dotfiles: "deny",
   index: false,
   setHeaders: cabecerasArchivosSubidos,
@@ -66,7 +70,9 @@ const PORT = Number(process.env.PORT) || 5000
 // Iniciar el servidor
 app.listen(PORT, () => {
   console.log(`Servidor iniciado en http://localhost:${PORT}`)
+  console.log(`Base de datos en ${DATA_DIR} · archivos en ${UPLOADS_DIR}`)
   iniciarSincronizacionPages()
+  iniciarRespaldos()
 })
 
 // Manejar excepciones no capturadas

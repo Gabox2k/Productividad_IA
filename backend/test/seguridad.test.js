@@ -44,7 +44,7 @@ test("el registro valida los datos y el login frena la fuerza bruta", async (t) 
   process.env.JWT_SECRET = process.env.JWT_SECRET || "clave-local-de-la-prueba"
   const alFinal = limpiezas(t)
   const copia = copiaAislada(alFinal, ".prueba-seguridad-auth-", [
-    "db/database.js", "db/usuariosRepo.js", "middleware/auth.js", "middleware/seguridad.js", "routes/auth.js",
+    "config/rutas.js", "db/database.js", "db/usuariosRepo.js", "middleware/auth.js", "middleware/seguridad.js", "routes/auth.js",
   ])
   const db = require(path.join(copia, "db/database.js"))
   alFinal(() => db.close())
@@ -73,10 +73,17 @@ test("el registro valida los datos y el login frena la fuerza bruta", async (t) 
 test("la foto de una reparación solo se acepta si es una imagen segura", async (t) => {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "clave-local-de-la-prueba"
   const alFinal = limpiezas(t)
+  // Las subidas en curso de esta prueba no se mezclan con las del servidor real.
+  const temporalAnterior = process.env.TEMP_DIR
+  alFinal(() => {
+    if (temporalAnterior === undefined) delete process.env.TEMP_DIR
+    else process.env.TEMP_DIR = temporalAnterior
+  })
   const copia = copiaAislada(alFinal, ".prueba-seguridad-fotos-", [
-    "db/database.js", "db/usuariosRepo.js", "db/reportesRepo.js", "middleware/auth.js", "middleware/seguridad.js",
+    "config/rutas.js", "db/database.js", "db/usuariosRepo.js", "db/reportesRepo.js", "middleware/auth.js", "middleware/seguridad.js",
     "routes/auth.js", "routes/baches.js", "services/bacheService.js", "services/archivosService.js", "services/criteriosBache.cjs", "services/geoService.js",
   ])
+  process.env.TEMP_DIR = path.join(copia, "subidas")
   const db = require(path.join(copia, "db/database.js"))
   alFinal(() => db.close())
   const hash = bcrypt.hashSync("prueba-123", 4)
