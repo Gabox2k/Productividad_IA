@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken")
 
 const usuariosRepo = require("../db/usuariosRepo")
 const { requireAuth } = require("../middleware/auth")
+const { limiteLogin, limiteRegistro } = require("../middleware/seguridad")
 
 const router = express.Router()
 
@@ -11,28 +12,62 @@ function firmarToken(usuario) {
   return jwt.sign(
     { id: usuario.id, email: usuario.email, rol: usuario.rol, version_sesion: usuario.version_sesion },
     process.env.JWT_SECRET,
-    { expiresIn: "7d" }
+    { expiresIn: "7d", algorithm: "HS256" }
   )
 }
 
-router.post("/auth/registro", async (req, res) => {
+const MAX_NOMBRE = 100
+const MAX_EMAIL = 254
+const MAX_PASSWORD = 72 // bcrypt ignora lo que pase de 72 bytes
+const EMAIL_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// Dominios internos: los usa el sistema (p. ej. la cuenta de los reportes de
+// GitHub Pages) y no se pueden registrar desde la web.
+const DOMINIO_RESERVADO = /@[^@]*\.(local|localhost|internal)$/i
+
+function textoDe(valor) {
+  return typeof valor === "string" ? valor : ""
+}
+
+// Hash de relleno para que el login tarde lo mismo exista o no el email, y no
+// se pueda averiguar qué cuentas están registradas midiendo el tiempo.
+const HASH_FALSO = bcrypt.hashSync("contraseña-inexistente", 10)
+
+router.post("/auth/registro", limiteRegistro, async (req, res) => {
   try {
-    const nombre = (req.body.nombre || "").trim()
-    const email = (req.body.email || "").trim().toLowerCase()
-    const password = req.body.password || ""
+    const nombre = textoDe(req.body?.nombre).trim()
+    const email = textoDe(req.body?.email).trim().toLowerCase()
+    const password = textoDe(req.body?.password)
 
     if (!nombre || !email || !password) {
       return res.status(400).json({ error: "Nombre, email y contraseña son obligatorios." })
     }
-    if (password.length < 6) {
-      return res.status(400).json({ error: "La contraseña debe tener al menos 6 caracteres." })
+    if (nombre.length > MAX_NOMBRE) {
+      return res.status(400).json({ error: `El nombre no puede superar los ${MAX_NOMBRE} caracteres.` })
+    }
+    if (email.length > MAX_EMAIL || !EMAIL_VALIDO.test(email) || DOMINIO_RESERVADO.test(email)) {
+      return res.status(400).json({ error: "Ingresá un email válido." })
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ error: "La contraseña debe tener al menos 8 caracteres." })
+    }
+    if (Buffer.byteLength(password) > MAX_PASSWORD) {
+      return res.status(400).json({ error: `La contraseña no puede superar los ${MAX_PASSWORD} caracteres.` })
     }
     if (usuariosRepo.buscarPorEmail(email)) {
       return res.status(409).json({ error: "Ya existe una cuenta con ese email." })
     }
 
     const password_hash = await bcrypt.hash(password, 10)
-    const usuario = usuariosRepo.crear({ nombre, email, password_hash })
+    let usuario
+    try {
+      usuario = usuariosRepo.crear({ nombre, email, password_hash })
+    } catch (err) {
+      // Dos registros simultáneos con el mismo email: gana el primero.
+      if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
+        return res.status(409).json({ error: "Ya existe una cuenta con ese email." })
+      }
+      throw err
+    }
 
     res.status(201).json({ id: usuario.id, nombre: usuario.nombre, email: usuario.email, rol: usuario.rol })
   } catch (err) {
@@ -41,18 +76,14 @@ router.post("/auth/registro", async (req, res) => {
   }
 })
 
-router.post("/auth/login", async (req, res) => {
+router.post("/auth/login", limiteLogin, async (req, res) => {
   try {
-    const email = (req.body.email || "").trim().toLowerCase()
-    const password = req.body.password || ""
+    const email = textoDe(req.body?.email).trim().toLowerCase()
+    const password = textoDe(req.body?.password)
 
-    const credenciales = usuariosRepo.buscarPorEmail(email)
-    if (!credenciales) {
-      return res.status(401).json({ error: "Credenciales inválidas." })
-    }
-
-    const passwordOk = await bcrypt.compare(password, credenciales.password_hash)
-    if (!passwordOk) {
+    const credenciales = email ? usuariosRepo.buscarPorEmail(email) : undefined
+    const passwordOk = await bcrypt.compare(password, credenciales?.password_hash ?? HASH_FALSO)
+    if (!credenciales || !passwordOk) {
       return res.status(401).json({ error: "Credenciales inválidas." })
     }
 

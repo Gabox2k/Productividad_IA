@@ -14,20 +14,41 @@ const authRouter = require("./routes/auth")
 const bachesRouter = require("./routes/baches")
 const usuariosRouter = require("./routes/usuarios")
 const { iniciarSincronizacionPages } = require("./services/sincronizacionPages")
+const { cabecerasSeguridad, cabecerasArchivosSubidos } = require("./middleware/seguridad")
 
 const app = express()
+app.disable("x-powered-by")
 
-// Middleware para permitir CORS, JSON y datos de formularios
-app.use(cors())
-app.use(express.json())
-app.use(express.urlencoded({ extended: true }))
+// Detrás de un proxy (nginx, Cloudflare, etc.) hay que indicarlo para que el
+// límite de pedidos vea la IP real del vecino y no la del proxy.
+if (process.env.TRUST_PROXY) {
+  const valor = process.env.TRUST_PROXY.trim()
+  app.set("trust proxy", /^\d+$/.test(valor) ? Number(valor) : valor)
+}
+
+app.use(cabecerasSeguridad)
+
+// El frontend se sirve desde este mismo servidor (y en desarrollo pasa por el
+// proxy de Vite), así que no necesita CORS. Solo se habilita para los
+// orígenes que se listen en CORS_ORIGIN, separados por coma.
+const origenesPermitidos = (process.env.CORS_ORIGIN || "").split(",").map((o) => o.trim()).filter(Boolean)
+if (origenesPermitidos.length) {
+  app.use(cors({ origin: origenesPermitidos }))
+}
+
+app.use(express.json({ limit: "100kb" }))
+app.use(express.urlencoded({ extended: false, limit: "100kb" }))
 
 // Servir el build de producción del frontend (React + Vite)
 const FRONTEND_DIST = path.join(__dirname, "../frontend/dist")
 app.use(express.static(FRONTEND_DIST))
 
 // Servir las fotos/videos persistidos de los reportes de baches
-app.use("/archivos-baches", express.static(path.join(__dirname, "uploads_baches")))
+app.use("/archivos-baches", express.static(path.join(__dirname, "uploads_baches"), {
+  dotfiles: "deny",
+  index: false,
+  setHeaders: cabecerasArchivosSubidos,
+}))
 
 // Usar las rutas de la API bajo /api
 app.use("/api", authRouter)
@@ -41,7 +62,7 @@ app.get(/^\/(?!api|archivos-baches).*/, (req, res) => {
 })
 
 // Puerto del servidor
-const PORT = 5000
+const PORT = Number(process.env.PORT) || 5000
 // Iniciar el servidor
 app.listen(PORT, () => {
   console.log(`Servidor iniciado en http://localhost:${PORT}`)

@@ -7,11 +7,22 @@ const { analizarBache } = require("../services/bacheService")
 const { leerCoordenadas, geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta } = require("../services/geoService")
 const reportesRepo = require("../db/reportesRepo")
 const { requireAuth, requireStaff } = require("../middleware/auth")
+const { limiteReportes, limiteGeo } = require("../middleware/seguridad")
 
 const router = express.Router()
 
 const VIDEO_EXTS = /\.(mp4|mov|mkv|webm|avi|flv|wmv)$/i
 const IMAGE_EXTS = /\.(jpe?g|png|webp|gif|bmp)$/i
+// Extensión con la que se guarda la foto de una reparación según su tipo MIME
+// (solo formatos de imagen que el navegador muestra sin ejecutar nada: nada
+// de SVG ni HTML).
+const EXT_POR_MIME = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/bmp": ".bmp",
+}
 const UPLOADS_DIR = path.resolve(__dirname, "../uploads_baches")
 // Ruta absoluta (antes era la cadena relativa "actualizar/", que multer
 // resolvía contra el cwd del proceso: si el servidor se arrancaba desde otro
@@ -59,8 +70,7 @@ const uploadFotoReparacion = multer({
   dest: TEMP_DIR,
   limits: { fileSize: 15 * 1024 * 1024 }, // 15MB
   fileFilter(req, file, cb) {
-    const ext = path.extname(file.originalname || "")
-    if (IMAGE_EXTS.test(ext) || (file.mimetype || "").startsWith("image/")) {
+    if (extensionDe(file)) {
       cb(null, true)
     } else {
       cb(new Error("La evidencia de la reparación tiene que ser una foto."))
@@ -71,12 +81,11 @@ const uploadFotoReparacion = multer({
 // La cámara del celular a veces manda el archivo sin nombre útil ("blob",
 // "image"), así que si no hay extensión se deduce del tipo MIME: sin ella,
 // express.static serviría la foto sin Content-Type y el navegador no la
-// mostraría.
+// mostraría. Devuelve null si no es un formato de imagen permitido.
 function extensionDe(archivo) {
-  const ext = path.extname(archivo.originalname || "")
-  if (ext) return ext
-  const subtipo = (archivo.mimetype || "").split("/")[1]
-  return subtipo ? `.${subtipo.replace("jpeg", "jpg")}` : ".jpg"
+  const ext = path.extname(archivo.originalname || "").toLowerCase()
+  if (ext) return IMAGE_EXTS.test(ext) ? ext : null
+  return EXT_POR_MIME[(archivo.mimetype || "").toLowerCase()] ?? null
 }
 
 // Cuánto texto se le pide al trabajador sobre lo que usó: suficiente para que
@@ -85,6 +94,7 @@ const MIN_MATERIALES = 5
 const MAX_MATERIALES = 500
 const ERROR_GPS = "La latitud debe estar entre -90 y 90 y la longitud entre -180 y 180."
 const MAX_COMENTARIO_INCIDENTE = 500
+const MAX_DIRECCION = 300
 
 function shapeReporte(row) {
   return {
@@ -120,7 +130,7 @@ function shapeReportePrivado(row) {
   return { ...shapeReporte(row), comentario_incidente: row.comentario_incidente }
 }
 
-router.post("/baches", requireAuth, (req, res) => {
+router.post("/baches", requireAuth, limiteReportes, (req, res) => {
   uploadArchivo(req, res, async (uploadErr) => {
     if (uploadErr) {
       const mensaje = uploadErr.code === "LIMIT_FILE_SIZE"
@@ -139,16 +149,20 @@ router.post("/baches", requireAuth, (req, res) => {
     } catch (err) {
       console.error("Error en /api/baches:", err)
       borrarSiExiste(archivo?.path)
-      res.status(500).json({ error: "Error al analizar el bache: " + (err.message || "error desconocido") })
+      res.status(500).json({ error: "No se pudo analizar el bache. Intentá de nuevo en unos minutos." })
     }
   })
 })
 
 async function procesarReporte(req, res, archivo) {
-  const direccion = (req.body.direccion || "").trim()
+  const direccion = typeof req.body.direccion === "string" ? req.body.direccion.trim() : ""
   if (!direccion) {
     borrarSiExiste(archivo.path)
     return res.status(400).json({ error: "La dirección es obligatoria." })
+  }
+  if (direccion.length > MAX_DIRECCION) {
+    borrarSiExiste(archivo.path)
+    return res.status(400).json({ error: `La dirección no puede superar los ${MAX_DIRECCION} caracteres.` })
   }
 
   const comentario = req.body.comentario_incidente ?? ""
@@ -183,7 +197,7 @@ async function procesarReporte(req, res, archivo) {
   }
 
   if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true })
-  const nombrePersistido = `${crypto.randomUUID()}${path.extname(nombreOriginal)}`
+  const nombrePersistido = `${crypto.randomUUID()}${path.extname(nombreOriginal).toLowerCase()}`
   // OneDrive sincroniza esta carpeta y a veces bloquea el archivo apenas se
   // crea; copiar + borrar es más tolerante a eso que un rename atómico.
   fs.copyFileSync(rutaArchivo, path.join(UPLOADS_DIR, nombrePersistido))
@@ -210,7 +224,7 @@ async function procesarReporte(req, res, archivo) {
   res.status(201).json(shapeReportePrivado(reporte))
 }
 
-router.get("/baches/direccion-actual", requireAuth, async (req, res) => {
+router.get("/baches/direccion-actual", requireAuth, limiteGeo, async (req, res) => {
   const gps = leerCoordenadas(req.query.lat, req.query.lon)
   if (!gps) {
     return res.status(400).json({ error: ERROR_GPS })
@@ -227,7 +241,7 @@ router.get("/baches/direccion-actual", requireAuth, async (req, res) => {
 
 // Ruta óptima para el personal de mantenimiento hacia un bache: solo
 // admin/trabajador la necesitan para su flujo de reparación.
-router.get("/baches/ruta", requireStaff, async (req, res) => {
+router.get("/baches/ruta", requireStaff, limiteGeo, async (req, res) => {
   const origen = leerCoordenadas(req.query.origenLat, req.query.origenLon)
   const destino = leerCoordenadas(req.query.destinoLat, req.query.destinoLon)
   if (!origen || !destino) {
@@ -311,7 +325,7 @@ async function procesarReparacion(req, res, foto) {
   // `req.body` queda sin definir cuando el pedido no trae cuerpo (el marcado
   // de un clic del admin): ni multer ni express.json() lo inicializan si no
   // hay Content-Type que les corresponda.
-  const materiales = (req.body?.materiales || "").trim()
+  const materiales = typeof req.body?.materiales === "string" ? req.body.materiales.trim() : ""
 
   if (esTrabajador && !foto) {
     return res.status(400).json({ error: "Tenés que adjuntar una foto del bache ya reparado." })

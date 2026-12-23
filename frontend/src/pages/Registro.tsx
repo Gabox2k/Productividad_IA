@@ -59,6 +59,7 @@ export function Registro() {
               autoComplete="name"
               type="text"
               required
+              maxLength={100}
               value={nombre}
               onChange={(e) => setNombre(e.target.value)}
               placeholder="Tu nombre"
@@ -71,6 +72,7 @@ export function Registro() {
               id="registro-email"
               autoComplete="username"
               type="email"
+              maxLength={254}
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -85,10 +87,10 @@ export function Registro() {
               autoComplete="new-password"
               type="password"
               required
-              minLength={6}
+              minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Mínimo 6 caracteres"
+              placeholder="Mínimo 8 caracteres"
               className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-neutral-900"
             />
           </div>

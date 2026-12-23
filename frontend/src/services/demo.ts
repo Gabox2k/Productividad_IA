@@ -105,7 +105,7 @@ async function registrarCuenta(nombre: string, email: string, password: string):
   nombre = nombre.trim()
   email = email.trim().toLowerCase()
   if (!nombre || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Ingresá tu nombre y un email válido.")
-  if (password.length < 6) throw new Error("La contraseña debe tener al menos 6 caracteres.")
+  if (password.length < 8) throw new Error("La contraseña debe tener al menos 8 caracteres.")
 
   const sal = salAleatoria()
   const clave = await derivarClave(password, sal)
