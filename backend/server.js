@@ -29,6 +29,7 @@ const { cabecerasSeguridad, cabecerasArchivosSubidos } = require("./middleware/s
 const { UPLOADS_DIR, DATA_DIR } = require("./config/rutas")
 const { iniciarRespaldos } = require("./services/respaldo")
 const { estadoDeSalud } = require("./services/salud")
+const { cola } = require("./services/colaAnalisis")
 
 const app = express()
 app.disable("x-powered-by")
@@ -113,6 +114,7 @@ const servidor = app.listen(PORT, HOST, () => {
   console.log(`Base de datos en ${DATA_DIR} · archivos en ${UPLOADS_DIR}`)
   iniciarSincronizacionPages()
   iniciarRespaldos()
+  cola().iniciar()
   // Avisa a pm2 (wait_ready) que ya acepta pedidos.
   process.send?.("ready")
 })
@@ -124,6 +126,8 @@ function apagar(motivo, codigo = 0) {
   if (apagando) return
   apagando = true
   console.log(`Apagando el servidor (${motivo})…`)
+  // Lo que se esté analizando vuelve a la cola al arrancar de nuevo.
+  cola().detener()
   const forzar = setTimeout(() => process.exit(codigo), 10000)
   forzar.unref()
   servidor.close(() => {

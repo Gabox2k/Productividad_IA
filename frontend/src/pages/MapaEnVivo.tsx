@@ -48,9 +48,9 @@ export function MapaEnVivo() {
         <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
         {r.descripcion && <p className="text-neutral-600">{r.descripcion}</p>}
         {r.archivo_tipo === "video" ? (
-          <video src={r.archivo_url} controls className="mt-1 max-w-[220px] rounded-lg" />
+          <video src={r.archivo_url ?? undefined} controls className="mt-1 max-w-[220px] rounded-lg" />
         ) : (
-          <img src={r.archivo_url} alt="Bache" className="mt-1 max-w-[220px] rounded-lg" />
+          <img src={r.archivo_url ?? undefined} alt="Bache" className="mt-1 max-w-[220px] rounded-lg" />
         )}
         <EstadoBadge estado={r.estado} />
       </div>

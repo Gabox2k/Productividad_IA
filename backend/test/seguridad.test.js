@@ -81,7 +81,7 @@ test("la foto de una reparación solo se acepta si es una imagen segura", async 
   })
   const copia = copiaAislada(alFinal, ".prueba-seguridad-fotos-", [
     "config/rutas.js", "db/database.js", "db/usuariosRepo.js", "db/reportesRepo.js", "middleware/auth.js", "middleware/seguridad.js",
-    "routes/auth.js", "routes/baches.js", "services/bacheService.js", "services/archivosService.js", "services/criteriosBache.cjs", "services/geoService.js",
+    "routes/auth.js", "routes/baches.js", "services/bacheService.js", "services/archivosService.js", "services/criteriosBache.cjs", "services/geoService.js", "services/colaAnalisis.js",
   ])
   process.env.TEMP_DIR = path.join(copia, "subidas")
   const db = require(path.join(copia, "db/database.js"))

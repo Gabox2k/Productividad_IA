@@ -1,15 +1,19 @@
 import { ConfirmarReparacion } from "../components/ConfirmarReparacion"
 import { ComentarioIncidente } from "../components/ComentarioIncidente"
+import { EstadoAnalisis } from "../components/EstadoAnalisis"
 import { EstadoBadge, SeverityBadge } from "../components/SeverityBadge"
 import { StatCard } from "../components/StatCard"
 import { useReportesCiudadanos } from "../hooks/useReportesCiudadanos"
 import { api } from "../services/api"
+import { analizado } from "../utils/analisis"
 
 export function MisReportes() {
   const { reportes, cargando, error, actualizarReparacion } = useReportesCiudadanos(api.misReportes)
 
-  const pendientes = reportes.filter((r) => r.estado === "pendiente").length
-  const reparados = reportes.filter((r) => r.estado === "reparado").length
+  // Los que la IA todavía analiza o rechazó no cuentan como baches.
+  const baches = reportes.filter(analizado)
+  const pendientes = baches.filter((r) => r.estado === "pendiente").length
+  const reparados = baches.filter((r) => r.estado === "reparado").length
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -47,7 +51,9 @@ export function MisReportes() {
                   return (
                     <tr key={r.id} className="border-b border-neutral-100 last:border-0">
                       <td className="px-5 py-3">
-                        {r.archivo_tipo === "video" ? (
+                        {!r.archivo_url ? (
+                          <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-neutral-100 text-neutral-400">—</div>
+                        ) : r.archivo_tipo === "video" ? (
                           <video src={r.archivo_url} className="h-12 w-12 rounded-lg object-cover" />
                         ) : (
                           <img src={r.archivo_url} alt="Bache" className="h-12 w-12 rounded-lg object-cover" />
@@ -61,10 +67,12 @@ export function MisReportes() {
                         <ComentarioIncidente comentario={r.comentario_incidente} />
                       </td>
                       <td className="px-5 py-3">
-                        <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} />
+                        {analizado(r) ? <SeverityBadge categoria={r.categoria} nivel={r.nivel_peligro} /> : "—"}
                       </td>
                       <td className="px-5 py-3">
-                        {pideConfirmacion ? (
+                        {!analizado(r) ? (
+                          <EstadoAnalisis reporte={r} />
+                        ) : pideConfirmacion ? (
                           <ConfirmarReparacion reporte={r} onCambio={actualizarReparacion} />
                         ) : (
                           <EstadoBadge estado={r.estado} />

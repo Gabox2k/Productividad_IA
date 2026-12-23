@@ -128,6 +128,11 @@ const apiReal = {
     })
   },
 
+  // Un reporte propio, para seguir cómo va su análisis.
+  reporte(id: number) {
+    return pedido<Reporte>(`/api/baches/${id}`, { cache: "no-store" })
+  },
+
   direccionActual(lat: number, lon: number) {
     return pedido<{ direccion: string | null }>(`/api/baches/direccion-actual?lat=${lat}&lon=${lon}`)
   },

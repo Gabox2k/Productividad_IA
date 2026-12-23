@@ -142,4 +142,18 @@ db.exec(`
   );
 `)
 
+// Migración: cola de análisis. El reporte se guarda apenas llega y la IA lo
+// analiza después, de a uno. Los reportes anteriores ya estaban analizados.
+//   pendiente → en la cola · analizando → la IA lo está mirando
+//   listo → analizado, visible en los mapas · rechazado → no es un bache
+//   error → no se pudo analizar después de varios intentos
+if (!columnasReportes.includes("analisis_estado")) {
+  db.exec(`ALTER TABLE reportes_baches ADD COLUMN analisis_estado TEXT NOT NULL DEFAULT 'listo'
+    CHECK (analisis_estado IN ('pendiente', 'analizando', 'listo', 'rechazado', 'error'))`)
+}
+if (!columnasReportes.includes("analisis_intentos")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN analisis_intentos INTEGER NOT NULL DEFAULT 0")
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_reportes_analisis ON reportes_baches(analisis_estado)")
+
 module.exports = db

@@ -22,7 +22,7 @@ test("los listados responden 304 mientras no cambie nada", async (t) => {
   for (const archivo of [
     "config/rutas.js", "db/database.js", "db/usuariosRepo.js", "db/reportesRepo.js", "middleware/auth.js",
     "middleware/seguridad.js", "routes/auth.js", "routes/baches.js", "services/bacheService.js",
-    "services/archivosService.js", "services/criteriosBache.cjs", "services/geoService.js",
+    "services/archivosService.js", "services/criteriosBache.cjs", "services/geoService.js", "services/colaAnalisis.js",
   ]) {
     fs.mkdirSync(path.dirname(path.join(copia, archivo)), { recursive: true })
     fs.copyFileSync(path.join(backend, archivo), path.join(copia, archivo))

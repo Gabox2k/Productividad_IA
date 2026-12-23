@@ -1,5 +1,6 @@
-import { useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Dropzone } from "../components/Dropzone"
+import { EstadoAnalisis } from "../components/EstadoAnalisis"
 import { ReportMap, type MapPoint } from "../components/ReportMap"
 import { SeverityBadge } from "../components/SeverityBadge"
 import { api } from "../services/api"
@@ -7,7 +8,11 @@ import { archivoDeEjemplo, direccionDemo, esDemo, fotoBache, ubicacionDemo } fro
 import { urlAnalisisDemo } from "../services/analisisDemo"
 import { validarFotoLocal } from "../services/fotosDemo"
 import type { Reporte } from "../types"
+import { analizado, enAnalisis } from "../utils/analisis"
 import { coordenadasDelGPS, type Coordenadas } from "../utils/distancia"
+
+// Cada cuánto se consulta cómo va el análisis mientras el reporte está en la cola.
+const CONSULTA_ANALISIS_MS = 4000
 
 function mensajeErrorGeo(err: GeolocationPositionError): string {
   if (err.code === err.PERMISSION_DENIED) {
@@ -32,6 +37,24 @@ export function NuevoReporte() {
   const [geoError, setGeoError] = useState<string | null>(null)
   const solicitudGPS = useRef(0)
   const usaAnalisisEnLaNube = esDemo && Boolean(urlAnalisisDemo)
+
+  // Mientras la IA no termine, se vuelve a preguntar cada pocos segundos (cada
+  // respuesta nueva, o un reintento tras un corte de red, agenda la próxima).
+  const idEnAnalisis = resultado && enAnalisis(resultado) ? resultado.id : null
+  useEffect(() => {
+    if (idEnAnalisis === null) return
+    let activo = true
+    const temporizador = window.setTimeout(() => {
+      api.reporte(idEnAnalisis)
+        .then((actualizado) => { if (activo) setResultado(actualizado) })
+        // Un corte de red no corta el seguimiento: se vuelve a intentar.
+        .catch(() => { if (activo) setResultado((r) => (r ? { ...r } : r)) })
+    }, CONSULTA_ANALISIS_MS)
+    return () => {
+      activo = false
+      window.clearTimeout(temporizador)
+    }
+  }, [idEnAnalisis, resultado])
 
   function elegirPunto(coords: Coordenadas) {
     solicitudGPS.current++
@@ -143,7 +166,7 @@ export function NuevoReporte() {
       setComentarioIncidente("")
       setUbicacionGPS(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo analizar el bache.")
+      setError(err instanceof Error ? err.message : "No se pudo enviar el reporte.")
     } finally {
       setCargando(false)
     }
@@ -160,7 +183,7 @@ export function NuevoReporte() {
       <h1 className="text-3xl font-bold text-neutral-900">Reportar un Bache</h1>
       <p className="mt-1 text-neutral-500">
         {esDemo ? "Marcá dónde está el bache y agregá tu foto. El reporte quedará en Mis Reportes en este navegador."
-          : "Subí una foto o video y la dirección. Si se ve un bache, la IA estima su nivel de peligrosidad y se guarda el reporte."}
+          : "Subí una foto o video y la dirección. El reporte se recibe al instante; después la IA confirma que sea un bache y estima su peligrosidad."}
       </p>
 
       <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -245,7 +268,7 @@ export function NuevoReporte() {
             disabled={cargando || geoCargando}
             className="rounded-lg bg-amber-400 px-4 py-3 text-sm font-bold text-neutral-900 transition-colors hover:bg-amber-300 disabled:opacity-60"
           >
-            {cargando ? "Procesando…" : usaAnalisisEnLaNube ? "Analizar y guardar reporte" : esDemo ? "Guardar reporte" : "Analizar y Reportar"}
+            {cargando ? "Enviando…" : usaAnalisisEnLaNube ? "Analizar y guardar reporte" : esDemo ? "Guardar reporte" : "Enviar reporte"}
           </button>
         </form>
 
@@ -254,13 +277,31 @@ export function NuevoReporte() {
             <ReportMap puntos={puntoMapa} />
           </div>}
 
-          {resultado && (
+          {resultado && !analizado(resultado) && (
+            <div className="rounded-2xl border border-neutral-200 bg-white p-6">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 role="status" className="text-sm font-semibold text-neutral-900">
+                  {enAnalisis(resultado) ? "Reporte recibido" : "Resultado del análisis"}
+                </h2>
+                <EstadoAnalisis reporte={resultado} />
+              </div>
+              <p className="text-sm text-neutral-600">
+                {enAnalisis(resultado)
+                  ? "La IA lo está revisando, por orden de llegada. Podés seguir usando la app: el resultado también queda en Mis Reportes."
+                  : resultado.analisis_estado === "rechazado"
+                    ? "La IA no encontró un bache en la foto, así que el reporte no se publicó. Si te parece un error, probá con otra foto más cerca y con buena luz."
+                    : "No se pudo analizar el archivo. Probá de nuevo con otra foto."}
+              </p>
+            </div>
+          )}
+
+          {resultado && analizado(resultado) && (
             <div className="rounded-2xl border border-neutral-200 bg-white p-6">
               <div className="mb-3 flex items-center justify-between">
                 <h2 role="status" className="text-sm font-semibold text-neutral-900">{esDemo ? "Reporte guardado" : "Resultado del análisis"}</h2>
                 <SeverityBadge categoria={resultado.categoria} nivel={resultado.nivel_peligro} />
               </div>
-              {esDemo && <img src={resultado.archivo_url} alt="Foto del reporte guardado" className="mb-3 max-h-60 rounded-lg object-contain" />}
+              {esDemo && resultado.archivo_url && <img src={resultado.archivo_url} alt="Foto del reporte guardado" className="mb-3 max-h-60 rounded-lg object-contain" />}
               {esDemo && resultado.archivo_url === fotoBache && <p className="mb-3 text-sm text-neutral-600">Análisis simulado de la foto de ejemplo.</p>}
               <dl className="flex flex-col gap-2 text-sm">
                 <Fila etiqueta="Dirección" valor={resultado.direccion} />

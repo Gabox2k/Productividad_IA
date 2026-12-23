@@ -2,7 +2,7 @@ const express = require("express")
 const multer = require("multer")
 const path = require("path")
 const fs = require("fs")
-const { analizarBache } = require("../services/bacheService")
+const { cola } = require("../services/colaAnalisis")
 const { guardarImagen, guardarVideo } = require("../services/archivosService")
 const { leerCoordenadas, geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta } = require("../services/geoService")
 const reportesRepo = require("../db/reportesRepo")
@@ -92,6 +92,9 @@ const MAX_MATERIALES = 500
 const ERROR_GPS = "La latitud debe estar entre -90 y 90 y la longitud entre -180 y 180."
 const MAX_COMENTARIO_INCIDENTE = 500
 const MAX_DIRECCION = 300
+// Tope de reportes esperando a la IA: más allá de eso la espera sería de
+// horas y conviene avisarle al vecino en vez de aceptar el reporte.
+const MAX_EN_COLA = Math.max(1, Number.parseInt(process.env.COLA_MAXIMA, 10) || 200)
 
 function shapeReporte(row) {
   return {
@@ -108,7 +111,8 @@ function shapeReporte(row) {
     riesgos: row.riesgos,
     recomendacion: row.recomendacion,
     estado: row.estado,
-    archivo_url: `/archivos-baches/${row.archivo_path}`,
+    // Un reporte rechazado ya no tiene foto: se borró al ver que no era un bache.
+    archivo_url: row.analisis_estado === "rechazado" ? null : `/archivos-baches/${row.archivo_path}`,
     archivo_tipo: row.archivo_tipo,
     creado_en: row.creado_en,
     reparado_en: row.reparado_en,
@@ -123,8 +127,16 @@ function shapeReporte(row) {
   }
 }
 
+// Lo que ve quien cargó el reporte (y el personal): incluye el comentario y
+// cómo va el análisis de la IA.
 function shapeReportePrivado(row) {
-  return { ...shapeReporte(row), comentario_incidente: row.comentario_incidente }
+  const estado = row.analisis_estado ?? "listo"
+  return {
+    ...shapeReporte(row),
+    comentario_incidente: row.comentario_incidente,
+    analisis_estado: estado,
+    analisis_posicion: estado === "pendiente" || estado === "analizando" ? reportesRepo.posicionEnCola(row.id) : null,
+  }
 }
 
 // Los mapas piden la lista cada pocos segundos. Si nada cambió desde la última
@@ -165,7 +177,7 @@ router.post("/baches", requireAuth, limiteReportes, (req, res) => {
     } catch (err) {
       console.error("Error en /api/baches:", err)
       borrarSiExiste(archivo?.path)
-      res.status(500).json({ error: "No se pudo analizar el bache. Intentá de nuevo en unos minutos." })
+      res.status(500).json({ error: "No se pudo guardar el reporte. Intentá de nuevo en unos minutos." })
     }
   })
 })
@@ -194,16 +206,15 @@ async function procesarReporte(req, res, archivo) {
     return res.status(400).json({ error: ERROR_GPS })
   }
 
+  if (reportesRepo.contarEnCola() >= MAX_EN_COLA) {
+    borrarSiExiste(archivo.path)
+    res.set("Retry-After", "600")
+    return res.status(503).json({ error: "Hay muchos reportes esperando el análisis. Probá de nuevo en unos minutos." })
+  }
+
   const nombreOriginal = archivo.originalname || ""
   const esVideo = VIDEO_EXTS.test(nombreOriginal) || archivo.mimetype.startsWith("video/")
   const rutaArchivo = path.resolve(archivo.path)
-
-  console.log(`=== ANÁLISIS DE BACHE === archivo: ${nombreOriginal}, esVideo: ${esVideo}, direccion: ${direccion}`)
-  const analisis = await analizarBache(rutaArchivo, esVideo)
-  if (analisis === null) {
-    borrarSiExiste(rutaArchivo)
-    return res.status(422).json({ error: "Esto no es un bache." })
-  }
 
   const ubicacion = gps ?? await geocodificarDireccion(direccion)
 
@@ -214,11 +225,21 @@ async function procesarReporte(req, res, archivo) {
 
   // Se guarda una copia sin metadatos (ubicación GPS de quien sacó la foto,
   // modelo del teléfono): el archivo queda visible para todos en el mapa.
-  const nombrePersistido = esVideo
-    ? await guardarVideo(rutaArchivo, UPLOADS_DIR, path.extname(nombreOriginal) || ".mp4")
-    : await guardarImagen(rutaArchivo, UPLOADS_DIR)
+  let nombrePersistido
+  try {
+    nombrePersistido = esVideo
+      ? await guardarVideo(rutaArchivo, UPLOADS_DIR, path.extname(nombreOriginal) || ".mp4")
+      : await guardarImagen(rutaArchivo, UPLOADS_DIR)
+  } catch {
+    borrarSiExiste(rutaArchivo)
+    return res.status(400).json({ error: esVideo
+      ? "No se pudo leer el video. Probá con otro archivo (MP4 o MOV)."
+      : "No se pudo leer la foto. Probá con otra imagen (JPG o PNG)." })
+  }
   borrarSiExiste(rutaArchivo)
 
+  // El reporte queda en la cola y la IA lo analiza después: el vecino no
+  // espera, y la pantalla le va mostrando el estado.
   const reporte = reportesRepo.crear({
     usuario_id: req.usuario.id,
     archivo_path: nombrePersistido,
@@ -226,18 +247,12 @@ async function procesarReporte(req, res, archivo) {
     direccion,
     latitud: ubicacion.lat,
     longitud: ubicacion.lon,
-    nivel_peligro: analisis.nivel_peligro ?? null,
-    categoria: analisis.categoria ?? null,
-    dimension_estimada: analisis.dimension_estimada ?? null,
-    profundidad_estimada: analisis.profundidad_estimada ?? null,
-    ubicacion_en_via: analisis.ubicacion_en_via ?? null,
-    descripcion: analisis.descripcion ?? null,
     comentario_incidente: comentario.trim() || null,
-    riesgos: analisis.riesgos ?? null,
-    recomendacion: analisis.recomendacion ?? null,
+    analisis_estado: "pendiente",
   })
+  cola().avisar()
 
-  res.status(201).json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
+  res.status(202).json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
 }
 
 router.get("/baches/direccion-actual", requireAuth, limiteGeo, async (req, res) => {
@@ -313,6 +328,17 @@ router.post("/baches/:id/liberar", requireStaff, (req, res) => {
 // su trabajo (foto del bache ya reparado + qué materiales usó); el admin
 // conserva el marcado directo de un clic, porque su rol es de supervisión y a
 // veces cierra reportes que no reparó él.
+// Un reporte puntual, para seguir su análisis: solo quien lo cargó o el personal.
+router.get("/baches/:id", requireAuth, (req, res) => {
+  const reporte = reportesRepo.buscarPorId(Number(req.params.id))
+  const esStaff = ["admin", "trabajador"].includes(req.usuario.rol)
+  if (!reporte || (reporte.usuario_id !== req.usuario.id && !esStaff)) {
+    return res.status(404).json({ error: "Reporte no encontrado." })
+  }
+  res.set("Cache-Control", "no-store")
+  res.json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
+})
+
 router.patch("/baches/:id/reparado", requireStaff, (req, res) => {
   uploadFotoReparacion(req, res, async (uploadErr) => {
     if (uploadErr) {
@@ -354,9 +380,14 @@ async function procesarReparacion(req, res, foto) {
     return res.status(400).json({ error: `La descripción no puede superar los ${MAX_MATERIALES} caracteres.` })
   }
 
-  if (!reportesRepo.buscarPorId(req.params.id)) {
+  const actual = reportesRepo.buscarPorId(req.params.id)
+  if (!actual) {
     borrarSiExiste(foto?.path)
     return res.status(404).json({ error: "Reporte no encontrado." })
+  }
+  if (actual.analisis_estado !== "listo") {
+    borrarSiExiste(foto?.path)
+    return res.status(409).json({ error: "Este reporte todavía no fue analizado o no es un bache." })
   }
 
   let fotoPersistida = null

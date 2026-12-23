@@ -24,14 +24,19 @@ function crear(reporte) {
     INSERT INTO reportes_baches (
       usuario_id, archivo_path, archivo_tipo, direccion, latitud, longitud,
       nivel_peligro, categoria, dimension_estimada, profundidad_estimada,
-      ubicacion_en_via, descripcion, riesgos, recomendacion, comentario_incidente
+      ubicacion_en_via, descripcion, riesgos, recomendacion, comentario_incidente, analisis_estado
     ) VALUES (
       @usuario_id, @archivo_path, @archivo_tipo, @direccion, @latitud, @longitud,
       @nivel_peligro, @categoria, @dimension_estimada, @profundidad_estimada,
-      @ubicacion_en_via, @descripcion, @riesgos, @recomendacion, @comentario_incidente
+      @ubicacion_en_via, @descripcion, @riesgos, @recomendacion, @comentario_incidente, @analisis_estado
     )
   `)
-  const info = stmt.run({ comentario_incidente: null, ...reporte })
+  const info = stmt.run({
+    comentario_incidente: null, analisis_estado: "listo",
+    nivel_peligro: null, categoria: null, dimension_estimada: null, profundidad_estimada: null,
+    ubicacion_en_via: null, descripcion: null, riesgos: null, recomendacion: null,
+    ...reporte,
+  })
   return buscarPorId(info.lastInsertRowid)
 }
 
@@ -53,6 +58,7 @@ function listarTodos() {
       FROM reportes_baches r
       JOIN usuarios u ON u.id = r.usuario_id
       LEFT JOIN usuarios t ON t.id = r.reparado_por
+      WHERE r.analisis_estado = 'listo'
       ORDER BY r.creado_en DESC
     `)
     .all()
@@ -62,7 +68,7 @@ function listarTodos() {
 // pero sin datos del vecino que los cargó (nombre/email quedan solo para
 // la vista de administración).
 function listarPublicos() {
-  return db.prepare("SELECT * FROM reportes_baches ORDER BY creado_en DESC").all()
+  return db.prepare("SELECT * FROM reportes_baches WHERE analisis_estado = 'listo' ORDER BY creado_en DESC").all()
 }
 
 // Marca el bache como reparado y guarda la constancia de la reparación (foto
@@ -172,6 +178,7 @@ function reclamar(id, usuario_id) {
       SET en_progreso_por = @usuario_id, en_progreso_hasta = datetime('now', @ttl)
       WHERE id = @id
         AND estado = 'pendiente'
+        AND analisis_estado = 'listo'
         AND (en_progreso_por IS NULL OR en_progreso_por = @usuario_id OR en_progreso_hasta <= datetime('now'))
     `)
     .run({ id, usuario_id, ttl: `+${TTL_RECLAMO_SEGUNDOS} seconds` })
@@ -188,8 +195,80 @@ function liberar(id, usuario_id) {
   return info.changes > 0
 }
 
+// --- Cola de análisis ---------------------------------------------------
+
+const CAMPOS_ANALISIS = [
+  "nivel_peligro", "categoria", "dimension_estimada", "profundidad_estimada",
+  "ubicacion_en_via", "descripcion", "riesgos", "recomendacion",
+]
+
+// El más antiguo que espera análisis (la cola atiende por orden de llegada).
+function siguienteEnCola() {
+  return db.prepare("SELECT * FROM reportes_baches WHERE analisis_estado = 'pendiente' ORDER BY id LIMIT 1").get()
+}
+
+function contarEnCola() {
+  return db.prepare("SELECT COUNT(*) AS n FROM reportes_baches WHERE analisis_estado IN ('pendiente', 'analizando')").get().n
+}
+
+// 1 = es el que se está analizando o el próximo. null si ya no está en la cola.
+function posicionEnCola(id) {
+  const reporte = db.prepare("SELECT analisis_estado FROM reportes_baches WHERE id = ?").get(id)
+  if (!reporte || !["pendiente", "analizando"].includes(reporte.analisis_estado)) return null
+  return db.prepare(`
+    SELECT COUNT(*) AS n FROM reportes_baches
+    WHERE analisis_estado IN ('pendiente', 'analizando') AND id <= ?
+  `).get(id).n
+}
+
+function marcarAnalizando(id) {
+  db.prepare("UPDATE reportes_baches SET analisis_estado = 'analizando' WHERE id = ?").run(id)
+}
+
+function guardarAnalisis(id, analisis) {
+  const valores = Object.fromEntries(CAMPOS_ANALISIS.map((campo) => [campo, analisis[campo] ?? null]))
+  db.prepare(`
+    UPDATE reportes_baches
+    SET analisis_estado = 'listo', ${CAMPOS_ANALISIS.map((c) => `${c} = @${c}`).join(", ")}
+    WHERE id = @id
+  `).run({ id, ...valores })
+  return buscarPorId(id)
+}
+
+function rechazarAnalisis(id) {
+  db.prepare("UPDATE reportes_baches SET analisis_estado = 'rechazado' WHERE id = ?").run(id)
+}
+
+// Vuelve a la cola: si `contarIntento`, suma un intento fallido y, al llegar
+// al máximo, lo da por perdido.
+function devolverACola(id, { contarIntento, maximo }) {
+  if (!contarIntento) {
+    db.prepare("UPDATE reportes_baches SET analisis_estado = 'pendiente' WHERE id = ?").run(id)
+    return "pendiente"
+  }
+  const { analisis_intentos } = db.prepare(`
+    UPDATE reportes_baches SET analisis_intentos = analisis_intentos + 1 WHERE id = ? RETURNING analisis_intentos
+  `).get(id)
+  const estado = analisis_intentos >= maximo ? "error" : "pendiente"
+  db.prepare("UPDATE reportes_baches SET analisis_estado = ? WHERE id = ?").run(estado, id)
+  return estado
+}
+
+// Al arrancar: lo que quedó "analizando" se cortó con el servidor; vuelve a la cola.
+function reiniciarInterrumpidos() {
+  return db.prepare("UPDATE reportes_baches SET analisis_estado = 'pendiente' WHERE analisis_estado = 'analizando'").run().changes
+}
+
 module.exports = {
   versionDatos,
+  siguienteEnCola,
+  contarEnCola,
+  posicionEnCola,
+  marcarAnalizando,
+  guardarAnalisis,
+  rechazarAnalisis,
+  devolverACola,
+  reiniciarInterrumpidos,
   crear,
   buscarPorId,
   listarPorUsuario,

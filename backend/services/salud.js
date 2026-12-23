@@ -3,6 +3,7 @@
 const axios = require("axios")
 const db = require("../db/database")
 const { OLLAMA_BASE, MODEL_NAME } = require("./bacheService")
+const reportesRepo = require("../db/reportesRepo")
 
 const INICIO = Date.now()
 
@@ -29,6 +30,7 @@ async function estadoDeSalud() {
     ok: base,
     base,
     ia: await iaDisponible(),
+    en_cola: reportesRepo.contarEnCola(),
     activo_desde_segundos: Math.round((Date.now() - INICIO) / 1000),
   }
 }

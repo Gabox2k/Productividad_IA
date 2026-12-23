@@ -258,9 +258,9 @@ export function ModoSeguimiento({
                   <SeverityBadge categoria={bacheObjetivo.categoria} nivel={bacheObjetivo.nivel_peligro} />
                   <ComentarioIncidente comentario={bacheObjetivo.comentario_incidente} />
                   {bacheObjetivo.archivo_tipo === "video" ? (
-                    <video src={bacheObjetivo.archivo_url} controls className="mt-1 max-w-full rounded-lg" />
+                    <video src={bacheObjetivo.archivo_url ?? undefined} controls className="mt-1 max-w-full rounded-lg" />
                   ) : (
-                    <img src={bacheObjetivo.archivo_url} alt="Bache" className="mt-1 max-w-full rounded-lg" />
+                    <img src={bacheObjetivo.archivo_url ?? undefined} alt="Bache" className="mt-1 max-w-full rounded-lg" />
                   )}
                   {ruta && (
                     <p className="text-sm font-semibold text-blue-700">

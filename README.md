@@ -122,6 +122,7 @@ Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workfl
 | `TRUST_PROXY` | Obligatoria detrás de nginx o Cloudflare, para que los límites de pedidos vean la IP real. |
 | `CORS_ORIGIN` | Orígenes que pueden llamar a la API desde otro dominio, separados por coma. |
 | `VOTOS_CONFIRMACION` | Votos de vecinos necesarios para confirmar o reabrir una reparación (por defecto 3). |
+| `COLA_MAXIMA` | Reportes que pueden esperar el análisis de la IA a la vez (por defecto 200); con la cola llena se pide reintentar más tarde. |
 | `NOMINATIM_USER_AGENT` | Identificación del despliegue ante Nominatim. |
 
 **No guardes la base ni las fotos en una carpeta sincronizada** (OneDrive, Dropbox, Google Drive): la sincronización bloquea y copia los archivos mientras se escriben y puede corromper la base SQLite. Poné `DATA_DIR` y `UPLOADS_DIR` en una carpeta local (por ejemplo `C:\Users\<usuario>\AppData\Local\AnalizadorBaches\`) y, si querés una copia en la nube, apuntá `BACKUP_DIR` a la carpeta sincronizada: los respaldos son archivos terminados y se sincronizan sin problema. `node scripts/respaldar.js` hace un respaldo en el momento.
@@ -181,7 +182,8 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 | POST | `/api/auth/registro` | público | Crear cuenta (rol `usuario` por defecto) |
 | POST | `/api/auth/login` | público | Login, devuelve `{ token, usuario }` |
 | GET | `/api/auth/me` | autenticado | Datos de la sesión actual |
-| POST | `/api/baches` | autenticado | Crear reporte (`multipart/form-data`: `direccion`, `archivo`, opcional `latitud`/`longitud` GPS) |
+| POST | `/api/baches` | autenticado | Crear reporte (`multipart/form-data`: `direccion`, `archivo`, opcional `latitud`/`longitud` GPS). Responde `202` al instante, con `analisis_estado: "pendiente"`; la IA lo analiza después |
+| GET | `/api/baches/:id` | autor o personal | Un reporte, con `analisis_estado` y `analisis_posicion` en la cola |
 | GET | `/api/baches/direccion-actual?lat=&lon=` | autenticado | Reverse-geocoding de coordenadas a una dirección legible |
 | GET | `/api/baches/mis-reportes` | autenticado | Reportes propios |
 | GET | `/api/baches/publicos` | autenticado | Todos los reportes para el mapa en vivo, sin datos del vecino que los cargó |
@@ -191,6 +193,8 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 | PATCH | `/api/baches/:id/rechazar-reparacion` | autenticado | Vota «sigue roto»; con `VOTOS_CONFIRMACION` votos el reporte vuelve a `pendiente` |
 
 ## Notas y limitaciones conocidas
+
+- El análisis con IA va por una cola: el reporte se guarda al instante y la IA lo analiza después, de a uno y por orden de llegada (con Ollama local cada foto tarda alrededor de un minuto y medio). Mientras espera, el reporte solo lo ven su autor (con su lugar en la cola) y nadie más; si la IA no encuentra un bache queda «rechazado» y su foto se borra. Si Ollama no responde, la cola espera y reintenta sin descartar reportes; si un archivo falla 3 veces seguidas, queda como «no se pudo analizar». Al reiniciar el servidor se retoma lo que quedó a medias.
 
 - El análisis de video solo evalúa hasta 3 frames distribuidos, no el video completo.
 - La geocodificación usa Nominatim acotado a Paraguay (`countrycodes=py`), pero direcciones muy ambiguas o incompletas pueden ubicarse de forma incorrecta.

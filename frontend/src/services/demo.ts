@@ -191,7 +191,7 @@ async function guardarConFoto(archivo: File, aplicar: (referencia: string) => Re
 
 async function mostrarFotos<T extends Reporte>(reporte: T): Promise<T> {
   const [archivo, reparacion] = await Promise.all([
-    urlFotoDemo(reporte.archivo_url),
+    reporte.archivo_url ? urlFotoDemo(reporte.archivo_url) : null,
     reporte.reparacion_foto_url ? urlFotoDemo(reporte.reparacion_foto_url) : null,
   ])
   return { ...reporte, archivo_url: archivo, reparacion_foto_url: reparacion }
@@ -236,6 +236,12 @@ export const apiDemo = {
     return mostrarFotos(reporte)
   },
   async direccionActual() { return { direccion: direccionDemo } },
+  // En la demo el análisis es inmediato: el reporte ya llega analizado.
+  async reporte(id: number) {
+    const reporte = datos().reportes.find(r => r.id === id && r.usuario_id === perfilActual().id)
+    if (!reporte) throw new Error("Reporte no encontrado.")
+    return mostrarFotos(reporte)
+  },
   async misReportes() {
     const autor = perfilActual().id
     return Promise.all(datos().reportes.filter(r => r.usuario_id === autor).map(mostrarFotos))
