@@ -8,7 +8,15 @@ const cors = require("cors")
 const compression = require("compression")
 const path = require("path")
 
+const EN_PRODUCCION = process.env.NODE_ENV === "production"
+
 if (!process.env.JWT_SECRET) {
+  // En producción una clave temporal cerraría la sesión de todos en cada
+  // reinicio (y pm2 reinicia ante cualquier error): mejor no arrancar.
+  if (EN_PRODUCCION) {
+    console.error("Falta JWT_SECRET en backend/.env. En producción es obligatoria.")
+    process.exit(1)
+  }
   process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex")
   console.warn("JWT_SECRET no definido en .env: se generó uno temporal. Las sesiones se invalidarán al reiniciar el servidor. Definí JWT_SECRET en backend/.env para que persistan.")
 }
@@ -20,6 +28,7 @@ const { iniciarSincronizacionPages } = require("./services/sincronizacionPages")
 const { cabecerasSeguridad, cabecerasArchivosSubidos } = require("./middleware/seguridad")
 const { UPLOADS_DIR, DATA_DIR } = require("./config/rutas")
 const { iniciarRespaldos } = require("./services/respaldo")
+const { estadoDeSalud } = require("./services/salud")
 
 const app = express()
 app.disable("x-powered-by")
@@ -57,33 +66,91 @@ app.use("/archivos-baches", express.static(UPLOADS_DIR, {
   setHeaders: cabecerasArchivosSubidos,
 }))
 
+// Chequeo de salud para pm2, Cloudflare o un monitor externo (UptimeRobot,
+// etc.): 200 si el servidor y la base responden, 503 si no.
+app.get("/api/salud", async (req, res) => {
+  const salud = await estadoDeSalud()
+  res.set("Cache-Control", "no-store")
+  res.status(salud.ok ? 200 : 503).json(salud)
+})
+
 // Usar las rutas de la API bajo /api
 app.use("/api", authRouter)
 app.use("/api", bachesRouter)
 app.use("/api", usuariosRouter)
 
+// Una ruta de la API que no existe responde JSON, no el index.html.
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: "Ruta no encontrada." })
+})
+
 // El resto de rutas (que no sean /api ni archivos-baches) las resuelve el
 // router de React en el cliente, así que siempre se sirve el index.html.
 app.get(/^\/(?!api|archivos-baches).*/, (req, res) => {
-  res.sendFile(path.join(FRONTEND_DIST, "index.html"))
+  res.sendFile(path.join(FRONTEND_DIST, "index.html"), (err) => {
+    if (err && !res.headersSent) {
+      res.status(503).type("text").send("Falta compilar el frontend: corré npm run build en la carpeta frontend.")
+    }
+  })
 })
 
-// Puerto del servidor
+// Errores que llegan hasta Express (por ejemplo, un JSON mal formado): se
+// responde en JSON y sin el detalle interno, que solo va al log.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err)
+  const estado = err.status || err.statusCode || 500
+  if (estado >= 500) console.error(`Error en ${req.method} ${req.originalUrl}:`, err)
+  res.status(estado).json({ error: estado >= 500 ? "Error interno del servidor." : "Pedido inválido." })
+})
+
 const PORT = Number(process.env.PORT) || 5000
-// Iniciar el servidor
-app.listen(PORT, () => {
-  console.log(`Servidor iniciado en http://localhost:${PORT}`)
+// Con un túnel o un proxy en la misma máquina conviene HOST=127.0.0.1, así
+// nadie entra directo al puerto saltándose el HTTPS.
+const HOST = process.env.HOST?.trim() || undefined
+
+const servidor = app.listen(PORT, HOST, () => {
+  console.log(`Servidor iniciado en http://${HOST || "localhost"}:${PORT}${EN_PRODUCCION ? " (producción)" : ""}`)
   console.log(`Base de datos en ${DATA_DIR} · archivos en ${UPLOADS_DIR}`)
   iniciarSincronizacionPages()
   iniciarRespaldos()
+  // Avisa a pm2 (wait_ready) que ya acepta pedidos.
+  process.send?.("ready")
 })
 
-// Manejar excepciones no capturadas
-process.on('uncaughtException', (err) => {
-  console.error('Error no capturado:', err)
+// Apagado ordenado: deja terminar los pedidos en curso (hasta 10 s), cierra la
+// base y sale. Lo usan pm2 al reiniciar y Ctrl+C.
+let apagando = false
+function apagar(motivo, codigo = 0) {
+  if (apagando) return
+  apagando = true
+  console.log(`Apagando el servidor (${motivo})…`)
+  const forzar = setTimeout(() => process.exit(codigo), 10000)
+  forzar.unref()
+  servidor.close(() => {
+    try {
+      require("./db/database").close()
+    } catch (err) {
+      console.error("No se pudo cerrar la base:", err)
+    }
+    process.exit(codigo)
+  })
+  servidor.closeIdleConnections()
+}
+
+process.on("SIGINT", () => apagar("SIGINT"))
+process.on("SIGTERM", () => apagar("SIGTERM"))
+// En Windows pm2 avisa el apagado con un mensaje (shutdown_with_message).
+process.on("message", (mensaje) => {
+  if (mensaje === "shutdown") apagar("pm2")
 })
 
-// Manejar promesas rechazadas no manejadas
-process.on('unhandledRejection', (reason) => {
-  console.error('Promise rechazada:', reason)
+// Después de un error no capturado el proceso puede quedar en un estado
+// inconsistente: se registra, se apaga y pm2 lo vuelve a levantar limpio.
+process.on("uncaughtException", (err) => {
+  console.error("Error no capturado:", err)
+  apagar("error no capturado", 1)
+})
+process.on("unhandledRejection", (motivo) => {
+  console.error("Promesa rechazada sin manejar:", motivo)
+  apagar("promesa rechazada", 1)
 })

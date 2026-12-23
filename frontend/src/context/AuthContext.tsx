@@ -1,19 +1,8 @@
-import { createContext, use, useEffect, useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { api, borrarToken, guardarToken, obtenerToken, SESION_INVALIDA, TOKEN_KEY } from "../services/api"
 import { esDemo, perfiles } from "../services/demo"
 import type { Rol, Usuario } from "../types"
-
-interface AuthContextValue {
-  usuario: Usuario | null
-  cargando: boolean
-  avisoSesion: string | null
-  login: (email: string, password: string) => Promise<Usuario>
-  entrarDemo: (rol: Rol) => void
-  registro: (nombre: string, email: string, password: string) => Promise<void>
-  logout: () => void
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null)
+import { AuthContext } from "./auth"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [usuario, setUsuario] = useState<Usuario | null>(null)
@@ -86,10 +75,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return <AuthContext value={{ usuario, cargando, avisoSesion, login, entrarDemo, registro, logout }}>{children}</AuthContext>
-}
-
-export function useAuth() {
-  const ctx = use(AuthContext)
-  if (!ctx) throw new Error("useAuth debe usarse dentro de <AuthProvider>")
-  return ctx
 }

@@ -9,8 +9,10 @@ const ffmpegStatic = require("ffmpeg-static")
 const { PROMPT_DETECCION, FORMATO_DETECCION, FORMATO_DESCRIPCION, PROMPT_DESCRIPCION, leerRespuesta, describirBache } = require("./criteriosBache.cjs")
 
 const execFile = promisify(execFileCb)
-const OLLAMA_URL = "http://localhost:11434/api/chat"
-const MODEL_NAME = "llava"
+// Ollama puede correr en otra máquina (por ejemplo, una PC con placa de video).
+const OLLAMA_BASE = (process.env.OLLAMA_URL?.trim() || "http://localhost:11434").replace(/\/+$/, "")
+const OLLAMA_URL = `${OLLAMA_BASE}/api/chat`
+const MODEL_NAME = process.env.OLLAMA_MODEL?.trim() || "llava"
 // ffmpeg-static bundla un binario portable (no depende de que esté instalado
 // ni en el PATH de la máquina). FFMPEG_PATH permite pisarlo si hace falta.
 const FFMPEG = process.env.FFMPEG_PATH || ffmpegStatic
@@ -99,4 +101,4 @@ async function analizarBache(archivo, esVideo) {
   }
 }
 
-module.exports = { analizarBache }
+module.exports = { analizarBache, OLLAMA_BASE, MODEL_NAME }

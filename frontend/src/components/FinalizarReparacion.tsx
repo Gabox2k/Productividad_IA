@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
+import { useUrlTemporal } from "../hooks/useUrlTemporal"
 import { api } from "../services/api"
 import { archivoDeEjemplo, esDemo, fotoReparado } from "../services/demo"
 import type { Reporte } from "../types"
@@ -20,20 +21,10 @@ export function FinalizarReparacion({
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [foto, setFoto] = useState<File | null>(null)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const previewUrl = useUrlTemporal(foto)
   const [materiales, setMateriales] = useState(esDemo ? "Mezcla asfáltica y compactadora manual." : "")
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!foto) {
-      setPreviewUrl(null)
-      return
-    }
-    const url = URL.createObjectURL(foto)
-    setPreviewUrl(url)
-    return () => URL.revokeObjectURL(url)
-  }, [foto])
 
   function elegirFoto(archivo: File | null) {
     setError(null)

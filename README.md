@@ -88,6 +88,21 @@ Abrí `http://localhost:5173` en el navegador.
 
 `npm run instalar` instala las dependencias del backend sin compilar `better-sqlite3` (el paquete ya trae el binario para Windows, Linux y macOS; compilarlo exige Visual Studio Build Tools en Windows) y después prepara `ffmpeg-static`, que descarga su ejecutable. `npm test` corre los tests del backend.
 
+### Producción con pm2
+
+```bash
+cd frontend && npm run build        # el backend sirve este build
+cd ../backend && npm run instalar
+npm install -g pm2
+pm2 start ecosystem.config.cjs      # NODE_ENV=production, una instancia
+pm2 save                            # recordar los procesos para el próximo arranque
+pm2 logs analizador-baches          # ver el log
+```
+
+[backend/ecosystem.config.cjs](backend/ecosystem.config.cjs) reinicia el servidor si se cae o si pasa de 1 GB de memoria. Ante un error no capturado, el servidor lo registra, se apaga en orden (termina los pedidos en curso y cierra la base) y pm2 lo vuelve a levantar. En producción `JWT_SECRET` es obligatoria: sin ella el servidor no arranca. Se corre una sola instancia porque SQLite, los límites de pedidos y la caché viven en el proceso. Para que pm2 arranque con Windows hace falta un servicio, por ejemplo con [pm2-installer](https://github.com/jessety/pm2-installer).
+
+`GET /api/salud` responde 200 si el servidor y la base funcionan (y 503 si no), e informa si Ollama tiene el modelo disponible. Sirve para un monitor externo como UptimeRobot.
+
 ### Integración continua
 
 Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)): los tests del backend y del Worker, el lint y el build del frontend, y `npm audit` de las dependencias de producción. Dependabot ([.github/dependabot.yml](.github/dependabot.yml)) abre pull requests semanales con las actualizaciones de dependencias.
@@ -102,6 +117,8 @@ Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workfl
 | `TEMP_DIR` | Subidas en curso mientras se analizan (por defecto, la carpeta temporal del sistema). |
 | `BACKUP_DIR` | Si se define, el servidor respalda la base y las fotos al arrancar y una vez por día, y conserva las últimas 14 copias de la base. |
 | `PORT` | Puerto del servidor (por defecto 5000). |
+| `HOST` | Interfaz donde escucha. Con un túnel o proxy en la misma máquina, `127.0.0.1` evita que se entre al puerto sin HTTPS. |
+| `OLLAMA_URL` / `OLLAMA_MODEL` | Dónde corre Ollama y qué modelo usa (por defecto `http://localhost:11434` y `llava`). |
 | `TRUST_PROXY` | Obligatoria detrás de nginx o Cloudflare, para que los límites de pedidos vean la IP real. |
 | `CORS_ORIGIN` | Orígenes que pueden llamar a la API desde otro dominio, separados por coma. |
 | `VOTOS_CONFIRMACION` | Votos de vecinos necesarios para confirmar o reabrir una reparación (por defecto 3). |

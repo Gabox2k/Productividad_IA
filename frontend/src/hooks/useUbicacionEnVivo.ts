@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { useAuth } from "../context/AuthContext"
+import { useAuth } from "../context/auth"
 import { coordenadasDelGPS, type Coordenadas } from "../utils/distancia"
 import { esDemo, perfiles, ubicacionDemo } from "../services/demo"
 
@@ -22,12 +22,10 @@ export function useUbicacionEnVivo() {
   const [ubicacion, setUbicacion] = useState<Coordenadas | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const sinSoporte = usarGPS && !navigator.geolocation
+
   useEffect(() => {
-    if (!usarGPS) return
-    if (!navigator.geolocation) {
-      setError("Tu navegador no soporta geolocalización.")
-      return
-    }
+    if (!usarGPS || !navigator.geolocation) return
 
     const watchId = navigator.geolocation.watchPosition(
       (posicion) => {
@@ -43,5 +41,6 @@ export function useUbicacionEnVivo() {
   }, [usarGPS])
 
   if (usarEjemplo) return { ubicacion: ubicacionDemo, error: null }
+  if (sinSoporte) return { ubicacion: null, error: "Tu navegador no soporta geolocalización." }
   return { ubicacion, error }
 }

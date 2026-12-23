@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { Link, Navigate, useNavigate } from "react-router-dom"
-import { INICIO_POR_ROL } from "../components/RequireRole"
-import { useAuth } from "../context/AuthContext"
+import { INICIO_POR_ROL } from "../utils/roles"
+import { useAuth } from "../context/auth"
 import { esDemo } from "../services/demo"
 import { AccesoDemo } from "../components/AccesoDemo"
 

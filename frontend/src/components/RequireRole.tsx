@@ -1,12 +1,7 @@
 import { Navigate, Outlet } from "react-router-dom"
-import { useAuth } from "../context/AuthContext"
+import { useAuth } from "../context/auth"
 import type { Rol } from "../types"
-
-export const INICIO_POR_ROL: Record<Rol, string> = {
-  usuario: "/reportar",
-  trabajador: "/mapa",
-  admin: "/mapa",
-}
+import { INICIO_POR_ROL } from "../utils/roles"
 
 // Se usa anidado dentro de <AppLayout>, que ya garantiza que hay un usuario
 // autenticado; acá solo se filtra por rol y se manda a cada uno a su propia

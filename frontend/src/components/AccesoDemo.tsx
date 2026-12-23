@@ -1,4 +1,4 @@
-import { useAuth } from "../context/AuthContext"
+import { useAuth } from "../context/auth"
 import type { Rol } from "../types"
 
 const opciones: { rol: Rol; titulo: string; detalle: string }[] = [

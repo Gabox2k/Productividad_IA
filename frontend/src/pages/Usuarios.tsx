@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { useAuth } from "../context/AuthContext"
+import { useAuth } from "../context/auth"
 import { api } from "../services/api"
 import type { Rol, UsuarioAdmin } from "../types"
 

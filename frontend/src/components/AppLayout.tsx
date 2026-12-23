@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Navigate, Outlet } from "react-router-dom"
-import { useAuth } from "../context/AuthContext"
+import { useAuth } from "../context/auth"
 import { Sidebar } from "./Sidebar"
 
 import { esDemo } from "../services/demo"

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useAuth } from "../context/AuthContext"
+import { useAuth } from "../context/auth"
 import { api, ApiError } from "../services/api"
 import type { Reporte, RespuestaReparacion } from "../types"
 import { EvidenciaReparacion } from "./EvidenciaReparacion"

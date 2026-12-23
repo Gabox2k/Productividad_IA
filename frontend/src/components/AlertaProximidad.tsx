@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import type { Reporte } from "../types"
 import { distanciaMetros, type Coordenadas } from "../utils/distancia"
 
@@ -15,11 +15,11 @@ export function AlertaProximidad({ ubicacion, reportes }: { ubicacion: Coordenad
         .sort((a, b) => a.distancia - b.distancia)[0]
     : undefined
 
-  useEffect(() => {
-    // Si ya no hay ningún bache pendiente cerca, se olvida el descarte para
-    // poder volver a alertar la próxima vez que el usuario se acerque a uno.
-    if (!cercano) setDescartadoId(null)
-  }, [cercano])
+  // Si ya no hay ningún bache pendiente cerca, se olvida el descarte para
+  // poder volver a alertar la próxima vez que el usuario se acerque a uno.
+  // (Ajuste durante el render: React lo aplica antes de dibujar, sin el
+  // render extra que provocaría un efecto.)
+  if (!cercano && descartadoId !== null) setDescartadoId(null)
 
   if (!cercano || cercano.reporte.id === descartadoId) return null
 

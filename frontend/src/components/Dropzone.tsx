@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react"
+import { useRef, useState, type ChangeEvent, type DragEvent } from "react"
+import { useUrlTemporal } from "../hooks/useUrlTemporal"
 
 export function Dropzone({ archivo, onArchivo, soloFoto = false }: {
   archivo: File | null
@@ -22,18 +23,8 @@ export function Dropzone({ archivo, onArchivo, soloFoto = false }: {
     if (file) onArchivo(file)
   }
 
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const previewUrl = useUrlTemporal(archivo)
   const esVideo = archivo?.type.startsWith("video/")
-
-  useEffect(() => {
-    if (!archivo) {
-      setPreviewUrl(null)
-      return
-    }
-    const url = URL.createObjectURL(archivo)
-    setPreviewUrl(url)
-    return () => URL.revokeObjectURL(url)
-  }, [archivo])
 
   return (
     <div
