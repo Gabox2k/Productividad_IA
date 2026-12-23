@@ -2,8 +2,8 @@ const express = require("express")
 const multer = require("multer")
 const path = require("path")
 const fs = require("fs")
-const crypto = require("crypto")
 const { analizarBache } = require("../services/bacheService")
+const { guardarImagen, guardarVideo } = require("../services/archivosService")
 const { leerCoordenadas, geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta } = require("../services/geoService")
 const reportesRepo = require("../db/reportesRepo")
 const { requireAuth, requireStaff } = require("../middleware/auth")
@@ -130,6 +130,13 @@ function shapeReportePrivado(row) {
   return { ...shapeReporte(row), comentario_incidente: row.comentario_incidente }
 }
 
+// Agrega a cada reporte el conteo de votos de su reparación y el voto de quien
+// consulta, para que el frontend sepa si ya respondió.
+function conVotos(reportes, usuarioId, forma) {
+  const votos = reportesRepo.votosAbiertos(usuarioId)
+  return reportes.map((row) => ({ ...forma(row), ...reportesRepo.resumenVotos(votos.get(row.id)) }))
+}
+
 router.post("/baches", requireAuth, limiteReportes, (req, res) => {
   uploadArchivo(req, res, async (uploadErr) => {
     if (uploadErr) {
@@ -196,11 +203,11 @@ async function procesarReporte(req, res, archivo) {
     return res.status(422).json({ error: "No se pudo ubicar esa dirección en el mapa. Verificala e intentá de nuevo." })
   }
 
-  if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true })
-  const nombrePersistido = `${crypto.randomUUID()}${path.extname(nombreOriginal).toLowerCase()}`
-  // OneDrive sincroniza esta carpeta y a veces bloquea el archivo apenas se
-  // crea; copiar + borrar es más tolerante a eso que un rename atómico.
-  fs.copyFileSync(rutaArchivo, path.join(UPLOADS_DIR, nombrePersistido))
+  // Se guarda una copia sin metadatos (ubicación GPS de quien sacó la foto,
+  // modelo del teléfono): el archivo queda visible para todos en el mapa.
+  const nombrePersistido = esVideo
+    ? await guardarVideo(rutaArchivo, UPLOADS_DIR, path.extname(nombreOriginal) || ".mp4")
+    : await guardarImagen(rutaArchivo, UPLOADS_DIR)
   borrarSiExiste(rutaArchivo)
 
   const reporte = reportesRepo.crear({
@@ -221,7 +228,7 @@ async function procesarReporte(req, res, archivo) {
     recomendacion: analisis.recomendacion ?? null,
   })
 
-  res.status(201).json(shapeReportePrivado(reporte))
+  res.status(201).json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
 }
 
 router.get("/baches/direccion-actual", requireAuth, limiteGeo, async (req, res) => {
@@ -264,18 +271,15 @@ router.get("/baches/ruta", requireStaff, limiteGeo, async (req, res) => {
 // todos (para detectar baches cercanos mientras se mueve), pero sin el
 // nombre/email del vecino que los cargó, a diferencia de /baches/todos.
 router.get("/baches/publicos", requireAuth, (req, res) => {
-  const reportes = reportesRepo.listarPublicos()
-  res.json(reportes.map(shapeReporte))
+  res.json(conVotos(reportesRepo.listarPublicos(), req.usuario.id, shapeReporte))
 })
 
 router.get("/baches/mis-reportes", requireAuth, (req, res) => {
-  const reportes = reportesRepo.listarPorUsuario(req.usuario.id)
-  res.json(reportes.map(shapeReportePrivado))
+  res.json(conVotos(reportesRepo.listarPorUsuario(req.usuario.id), req.usuario.id, shapeReportePrivado))
 })
 
 router.get("/baches/todos", requireStaff, (req, res) => {
-  const reportes = reportesRepo.listarTodos()
-  res.json(reportes.map(shapeReportePrivado))
+  res.json(conVotos(reportesRepo.listarTodos(), req.usuario.id, shapeReportePrivado))
 })
 
 // Reclama (o renueva) un bache como "en progreso" para el modo seguimiento:
@@ -288,7 +292,7 @@ router.post("/baches/:id/reclamar", requireStaff, (req, res) => {
   if (!reporte) {
     return res.status(409).json({ error: "Otro trabajador ya está atendiendo este bache." })
   }
-  res.json(shapeReportePrivado(reporte))
+  res.json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
 })
 
 router.post("/baches/:id/liberar", requireStaff, (req, res) => {
@@ -348,11 +352,12 @@ async function procesarReparacion(req, res, foto) {
 
   let fotoPersistida = null
   if (foto) {
-    if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true })
-    fotoPersistida = `${crypto.randomUUID()}${extensionDe(foto)}`
-    // Copiar + borrar en vez de rename, por el mismo bloqueo de OneDrive que
-    // en la carga del reporte.
-    fs.copyFileSync(path.resolve(foto.path), path.join(UPLOADS_DIR, fotoPersistida))
+    try {
+      fotoPersistida = await guardarImagen(path.resolve(foto.path), UPLOADS_DIR)
+    } catch {
+      borrarSiExiste(foto.path)
+      return res.status(400).json({ error: "No se pudo leer la foto. Probá con otra imagen (JPG o PNG)." })
+    }
     borrarSiExiste(foto.path)
   }
 
@@ -364,20 +369,28 @@ async function procesarReparacion(req, res, foto) {
   if (!reporte) {
     return res.status(404).json({ error: "Reporte no encontrado." })
   }
-  res.json(shapeReportePrivado(reporte))
+  res.json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
 }
 
-function responderReparacion(guardarRespuesta) {
+const ERRORES_VOTO = {
+  "no-encontrado": [404, "Reporte no encontrado."],
+  cerrada: [409, "Esta reparación ya no está pendiente de confirmación."],
+  "ya-voto": [409, "Ya respondiste sobre esta reparación."],
+  propia: [403, "No podés confirmar una reparación que hiciste vos."],
+}
+
+// Cada vecino vota una vez por reparación; el estado cambia recién cuando
+// varios coinciden (ver VOTOS_CONFIRMACION en reportesRepo).
+function votarReparacion(voto) {
   return (req, res) => {
-    const id = req.params.id
-    const resultado = guardarRespuesta(id)
-    if (resultado) return res.json(resultado)
-    if (!reportesRepo.buscarPorId(id)) return res.status(404).json({ error: "Reporte no encontrado." })
-    return res.status(409).json({ error: "Esta reparación ya no está pendiente de confirmación." })
+    const resultado = reportesRepo.votar(req.params.id, req.usuario.id, voto)
+    if (resultado.reporte) return res.json(resultado.reporte)
+    const [estado, error] = ERRORES_VOTO[resultado.error]
+    return res.status(estado).json({ error })
   }
 }
 
-router.post("/baches/:id/confirmar-reparacion", requireAuth, responderReparacion(reportesRepo.confirmarReparacion))
-router.patch("/baches/:id/rechazar-reparacion", requireAuth, responderReparacion(reportesRepo.rechazarReparacion))
+router.post("/baches/:id/confirmar-reparacion", requireAuth, votarReparacion("reparado"))
+router.patch("/baches/:id/rechazar-reparacion", requireAuth, votarReparacion("roto"))
 
 module.exports = router

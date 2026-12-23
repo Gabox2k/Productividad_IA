@@ -125,4 +125,21 @@ if (!columnasReportes.includes("origen_pages_id")) {
 }
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_reportes_origen_pages ON reportes_baches(origen_pages_id) WHERE origen_pages_id IS NOT NULL")
 
+// Migración: confirmación de reparaciones por votos de varios vecinos. Cada
+// vez que el personal marca un bache como reparado se abre una "ronda" nueva
+// de votación; cada cuenta vota una sola vez por ronda.
+if (!columnasReportes.includes("reparacion_ronda")) {
+  db.exec("ALTER TABLE reportes_baches ADD COLUMN reparacion_ronda INTEGER NOT NULL DEFAULT 0")
+}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS votos_reparacion (
+    reporte_id  INTEGER NOT NULL REFERENCES reportes_baches(id) ON DELETE CASCADE,
+    ronda       INTEGER NOT NULL,
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id),
+    voto        TEXT NOT NULL CHECK (voto IN ('reparado', 'roto')),
+    creado_en   TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (reporte_id, ronda, usuario_id)
+  );
+`)
+
 module.exports = db

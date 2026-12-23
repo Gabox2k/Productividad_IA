@@ -5,6 +5,11 @@ const db = require("./database")
 // (~20s) para tolerar cortes de red breves sin perder el bache.
 const TTL_RECLAMO_SEGUNDOS = 60
 
+// Cuántos vecinos distintos tienen que coincidir para cerrar la consulta de
+// una reparación ("está reparado") o para reabrir el bache ("sigue roto").
+// Así una sola cuenta no puede cambiar el estado para todos.
+const VOTOS_NECESARIOS = Math.max(1, Number.parseInt(process.env.VOTOS_CONFIRMACION, 10) || 3)
+
 function crear(reporte) {
   const stmt = db.prepare(`
     INSERT INTO reportes_baches (
@@ -63,10 +68,15 @@ function marcarReparado(id, { usuario_id = null, foto_path = null, materiales = 
   // una cargada, se conserva entera: de lo contrario el admin borraría el
   // trabajo del trabajador o quedaría figurando como quien lo hizo.
   const conservar = !foto_path && !materiales && (actual.reparacion_foto_path || actual.reparacion_materiales)
+  // Una reparación nueva abre una votación nueva; volver a marcar uno que ya
+  // figuraba como reparado no borra los votos que ya tenía.
+  const rondaNueva = actual.estado !== "reparado"
 
   db.prepare(`
     UPDATE reportes_baches
     SET estado = 'reparado',
+        reparacion_ronda = reparacion_ronda + @ronda_nueva,
+        reparacion_confirmada = CASE WHEN @ronda_nueva = 1 THEN 0 ELSE reparacion_confirmada END,
         reparado_en = datetime('now'),
         reparado_por = @reparado_por,
         reparacion_foto_path = @foto_path,
@@ -76,6 +86,7 @@ function marcarReparado(id, { usuario_id = null, foto_path = null, materiales = 
     WHERE id = @id
   `).run({
     id,
+    ronda_nueva: rondaNueva ? 1 : 0,
     reparado_por: conservar ? actual.reparado_por : usuario_id,
     foto_path: conservar ? actual.reparacion_foto_path : foto_path,
     materiales: conservar ? actual.reparacion_materiales : materiales,
@@ -84,21 +95,62 @@ function marcarReparado(id, { usuario_id = null, foto_path = null, materiales = 
   return buscarPorId(id)
 }
 
-function confirmarReparacion(id) {
-  return db.prepare(`
-    UPDATE reportes_baches SET reparacion_confirmada = 1
-    WHERE id = ? AND estado = 'reparado' AND reparacion_confirmada = 0
-    RETURNING id, estado, reparacion_confirmada
-  `).get(id)
+// Votos de la ronda actual de cada reparación que espera confirmación, y el
+// voto de `usuario_id` si ya votó. Devuelve un Map por id de reporte.
+function votosAbiertos(usuario_id) {
+  const filas = db.prepare(`
+    SELECT v.reporte_id,
+           SUM(v.voto = 'reparado') AS votos_reparado,
+           SUM(v.voto = 'roto') AS votos_roto,
+           MAX(CASE WHEN v.usuario_id = ? THEN v.voto END) AS mi_voto
+    FROM votos_reparacion v
+    JOIN reportes_baches r ON r.id = v.reporte_id AND v.ronda = r.reparacion_ronda
+    WHERE r.estado = 'reparado' AND r.reparacion_confirmada = 0
+    GROUP BY v.reporte_id
+  `).all(usuario_id)
+  return new Map(filas.map((f) => [f.reporte_id, f]))
 }
 
-function rechazarReparacion(id) {
-  return db.prepare(`
-    UPDATE reportes_baches SET estado = 'pendiente', reparado_en = NULL
-    WHERE id = ? AND estado = 'reparado' AND reparacion_confirmada = 0
-    RETURNING id, estado, reparacion_confirmada
-  `).get(id)
+function resumenVotos(votos) {
+  return {
+    votos_reparado: votos?.votos_reparado ?? 0,
+    votos_roto: votos?.votos_roto ?? 0,
+    votos_necesarios: VOTOS_NECESARIOS,
+    mi_voto: votos?.mi_voto ?? null,
+  }
 }
+
+// Registra el voto de un vecino sobre una reparación. Cuando una opción junta
+// VOTOS_NECESARIOS votos, se decide: "reparado" cierra la consulta y "roto"
+// devuelve el bache a la cola de pendientes.
+const votar = db.transaction((id, usuario_id, voto) => {
+  const reporte = buscarPorId(id)
+  if (!reporte) return { error: "no-encontrado" }
+  if (reporte.estado !== "reparado" || reporte.reparacion_confirmada) return { error: "cerrada" }
+  if (reporte.reparado_por === usuario_id) return { error: "propia" }
+
+  const insertado = db.prepare(`
+    INSERT OR IGNORE INTO votos_reparacion (reporte_id, ronda, usuario_id, voto) VALUES (?, ?, ?, ?)
+  `).run(reporte.id, reporte.reparacion_ronda, usuario_id, voto)
+  if (insertado.changes === 0) return { error: "ya-voto" }
+
+  const votos = votosAbiertos(usuario_id).get(reporte.id)
+  if (votos.votos_reparado >= VOTOS_NECESARIOS) {
+    db.prepare("UPDATE reportes_baches SET reparacion_confirmada = 1 WHERE id = ?").run(reporte.id)
+  } else if (votos.votos_roto >= VOTOS_NECESARIOS) {
+    db.prepare("UPDATE reportes_baches SET estado = 'pendiente', reparado_en = NULL WHERE id = ?").run(reporte.id)
+  }
+
+  const actualizado = buscarPorId(reporte.id)
+  return {
+    reporte: {
+      id: actualizado.id,
+      estado: actualizado.estado,
+      reparacion_confirmada: actualizado.reparacion_confirmada,
+      ...resumenVotos(votos),
+    },
+  }
+})
 
 // Reclama (o renueva) un bache pendiente para un trabajador del modo
 // seguimiento. Solo tiene efecto si nadie más lo tiene reclamado con un
@@ -134,8 +186,10 @@ module.exports = {
   listarTodos,
   listarPublicos,
   marcarReparado,
-  confirmarReparacion,
-  rechazarReparacion,
+  votar,
+  votosAbiertos,
+  resumenVotos,
+  VOTOS_NECESARIOS,
   reclamar,
   liberar,
 }

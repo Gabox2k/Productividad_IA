@@ -28,6 +28,10 @@ export const perfiles = {
 } as const
 
 type ReporteLocal = Reporte & { usuario_id: number }
+
+// En la demo hay una sola persona por navegador, así que su respuesta decide
+// sola (en el servidor real hacen falta varios vecinos).
+const votosDemo = { votos_reparado: 0, votos_roto: 0, votos_necesarios: 1, mi_voto: null }
 interface Datos {
   reportes: ReporteLocal[]
   usuarios: UsuarioAdmin[]
@@ -69,6 +73,7 @@ function reporteDeEjemplo(id: number, direccion: string, gps: Coordenadas, usuar
     archivo_url: fotoBache, archivo_tipo: "imagen", creado_en: new Date().toISOString(),
     comentario_incidente: null, reparado_en: null, reparado_por: null, reparacion_confirmada: 0,
     reparacion_foto_url: null, reparacion_materiales: null, en_progreso_por: null, en_progreso_hasta: null,
+    ...votosDemo,
   }
 }
 
@@ -91,7 +96,12 @@ function iniciales(): Datos {
 
 function datos(): Datos {
   const guardado = localStorage.getItem(claveDatos)
-  if (guardado) return JSON.parse(guardado) as Datos
+  if (guardado) {
+    // Los datos guardados por versiones anteriores no traen los votos.
+    const previos = JSON.parse(guardado) as Datos
+    previos.reportes = previos.reportes.map(r => ({ ...votosDemo, ...r }))
+    return previos
+  }
   const nuevos = iniciales()
   guardar(nuevos)
   return nuevos

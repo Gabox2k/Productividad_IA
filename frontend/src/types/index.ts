@@ -13,8 +13,18 @@ export interface UsuarioAdmin extends Usuario {
 
 export type Categoria = "BAJO" | "MEDIO" | "ALTO" | "CRÍTICO" | "CRITICO"
 export type Estado = "pendiente" | "reparado"
+export type VotoReparacion = "reparado" | "roto"
 
-export interface Reporte {
+// Votación de los vecinos sobre la última reparación: cuando una opción llega a
+// `votos_necesarios`, se cierra la consulta o el bache vuelve a pendiente.
+export interface VotosReparacion {
+  votos_reparado: number
+  votos_roto: number
+  votos_necesarios: number
+  mi_voto: VotoReparacion | null
+}
+
+export interface Reporte extends VotosReparacion {
   id: number
   direccion: string
   latitud: number
@@ -44,7 +54,7 @@ export interface Reporte {
   reparado_por_nombre?: string
 }
 
-export type RespuestaReparacion = Pick<Reporte, "id" | "estado" | "reparacion_confirmada">
+export type RespuestaReparacion = Pick<Reporte, "id" | "estado" | "reparacion_confirmada"> & VotosReparacion
 
 export interface Ruta {
   distancia_metros: number

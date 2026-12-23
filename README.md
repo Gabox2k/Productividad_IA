@@ -140,8 +140,8 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 | GET | `/api/baches/publicos` | autenticado | Todos los reportes para el mapa en vivo, sin datos del vecino que los cargó |
 | GET | `/api/baches/todos` | admin | Todos los reportes, con datos del usuario |
 | PATCH | `/api/baches/:id/reparado` | admin | Marca un reporte como reparado |
-| POST | `/api/baches/:id/confirmar-reparacion` | autenticado | Confirma la reparación para todas las cuentas |
-| PATCH | `/api/baches/:id/rechazar-reparacion` | autenticado | Devuelve el reporte a `pendiente` si la reparación todavía espera confirmación |
+| POST | `/api/baches/:id/confirmar-reparacion` | autenticado | Vota «está reparado»; con `VOTOS_CONFIRMACION` votos se cierra la consulta |
+| PATCH | `/api/baches/:id/rechazar-reparacion` | autenticado | Vota «sigue roto»; con `VOTOS_CONFIRMACION` votos el reporte vuelve a `pendiente` |
 
 ## Notas y limitaciones conocidas
 
@@ -150,7 +150,9 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 - `backend/config/openrouter.js` está sin implementar (posible integración futura como alternativa a Ollama).
 - La API de geolocalización del navegador (usada en "Usar mi ubicación actual" y en el Mapa en Vivo) solo funciona en HTTPS o en `localhost`. Para probarla desde un celular en la red local hace falta HTTPS (por ejemplo, un túnel como ngrok) al desplegar.
 - La actualización del Mapa en Vivo es por polling cada 18 segundos, no push instantáneo (no hay WebSockets); es suficiente para la escala de un proyecto de tesis, pero introduce ese margen de demora entre que alguien reporta y otro usuario lo ve.
-- El servidor guarda la primera respuesta de un vecino a cada reparación. «Sí, está reparado» cierra la consulta para todas las cuentas. «Sigue roto» devuelve el reporte a la cola de pendientes. Si el personal vuelve a repararlo, se abre una nueva consulta. Las aceptaciones de versiones anteriores se guardaban únicamente en el navegador y requieren una nueva confirmación.
+- Cada reparación se decide por votos de los vecinos: cada cuenta responde una sola vez, y quien hizo la reparación no puede votar la suya. Cuando una opción junta `VOTOS_CONFIRMACION` votos (3 por defecto), «Sí, está reparado» cierra la consulta y «Sigue roto» devuelve el reporte a la cola de pendientes. Si el personal vuelve a repararlo, se abre una votación nueva desde cero. En la demo de GitHub Pages decide una sola respuesta, porque hay una persona por navegador.
+- Las fotos y videos se guardan sin metadatos (ubicación GPS de quien sacó la foto, modelo del teléfono, fecha), y las fotos se achican a 1920 px de lado. Para limpiar los archivos guardados antes de este cambio: `node scripts/limpiar-metadatos.js` muestra cuáles tienen metadatos y `node scripts/limpiar-metadatos.js --aplicar` los reescribe.
+- Las consultas a Nominatim y OSRM salen de a una por segundo (el límite de esos servidores públicos) y las direcciones ya consultadas se recuerdan 7 días en memoria. Con `NOMINATIM_USER_AGENT` se puede identificar el despliegue real ante Nominatim, como pide su política de uso.
 
 ## Licencia
 

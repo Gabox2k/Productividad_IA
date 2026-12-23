@@ -6,6 +6,7 @@ const fs = require("fs")
 const path = require("path")
 const bcrypt = require("bcryptjs")
 const db = require("../db/database")
+const { guardarImagen } = require("./archivosService")
 const reportesRepo = require("../db/reportesRepo")
 const usuariosRepo = require("../db/usuariosRepo")
 
@@ -76,9 +77,17 @@ function crearSincronizador({ url, token, fetch: pedir = globalThis.fetch, regis
       registrar.warn(`Reporte ${r.id} de GitHub Pages descartado: la foto no es un JPEG.`)
       return false
     }
-    const nombre = `${crypto.randomUUID()}.jpg`
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true })
-    fs.writeFileSync(path.join(UPLOADS_DIR, nombre), foto)
+    // Sin metadatos, igual que las fotos que se suben al servidor.
+    let nombre
+    try {
+      nombre = await guardarImagen(foto, UPLOADS_DIR)
+    } catch (err) {
+      // Una foto que no se puede decodificar no se va a arreglar sola: se
+      // descarta. Cualquier otro error (disco lleno, etc.) se reintenta.
+      if (!/input|unsupported|corrupt|jpeg|vips/i.test(err.message)) throw err
+      registrar.warn(`Reporte ${r.id} de GitHub Pages descartado: la foto está dañada.`)
+      return false
+    }
     try {
       const nuevo = reportesRepo.crear({
         ...datos, usuario_id: usuarioVecinos().id, archivo_path: nombre, archivo_tipo: "imagen",

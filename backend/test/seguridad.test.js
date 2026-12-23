@@ -4,6 +4,7 @@ const fs = require("node:fs")
 const path = require("node:path")
 const bcrypt = require("bcryptjs")
 const express = require("express")
+const sharp = require("sharp")
 
 // Limpieza en orden inverso (servidor, base y recién después la carpeta):
 // Windows no deja borrar la carpeta con la base todavía abierta.
@@ -74,7 +75,7 @@ test("la foto de una reparación solo se acepta si es una imagen segura", async 
   const alFinal = limpiezas(t)
   const copia = copiaAislada(alFinal, ".prueba-seguridad-fotos-", [
     "db/database.js", "db/usuariosRepo.js", "db/reportesRepo.js", "middleware/auth.js", "middleware/seguridad.js",
-    "routes/auth.js", "routes/baches.js", "services/bacheService.js", "services/criteriosBache.cjs", "services/geoService.js",
+    "routes/auth.js", "routes/baches.js", "services/bacheService.js", "services/archivosService.js", "services/criteriosBache.cjs", "services/geoService.js",
   ])
   const db = require(path.join(copia, "db/database.js"))
   alFinal(() => db.close())
@@ -96,10 +97,11 @@ test("la foto de una reparación solo se acepta si es una imagen segura", async 
   })
   const { token } = await login.json()
 
-  async function reparar(nombre, tipo) {
+  const jpeg = await sharp({ create: { width: 32, height: 32, channels: 3, background: "#555" } }).jpeg().toBuffer()
+  async function reparar(nombre, tipo, contenido = Buffer.from("<svg onload=alert(1)>")) {
     const formulario = new FormData()
     formulario.append("materiales", "Asfalto en frío y compactadora")
-    formulario.append("foto", new Blob([Buffer.from("<svg onload=alert(1)>")], { type: tipo }), nombre)
+    formulario.append("foto", new Blob([contenido], { type: tipo }), nombre)
     return fetch(`${base}/baches/${reporte.id}/reparado`, {
       method: "PATCH", headers: { Authorization: `Bearer ${token}` }, body: formulario,
     })
@@ -110,7 +112,10 @@ test("la foto de una reparación solo se acepta si es una imagen segura", async 
   assert.equal((await reparar("ataque.svg", "image/svg+xml")).status, 400)
   assert.equal((await reparar("blob", "image/svg+xml")).status, 400)
 
-  const ok = await reparar("blob", "image/jpeg")
+  // Un archivo con nombre de foto pero contenido que no es imagen tampoco.
+  assert.equal((await reparar("foto.jpg", "image/jpeg")).status, 400)
+
+  const ok = await reparar("blob", "image/jpeg", jpeg)
   assert.equal(ok.status, 200)
   const { reparacion_foto_url } = await ok.json()
   assert.match(reparacion_foto_url, /^\/archivos-baches\/[0-9a-f-]{36}\.jpg$/)

@@ -2,6 +2,15 @@ const { test } = require("node:test")
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
+const sharp = require("sharp")
+
+// Foto JPEG real con la ubicación GPS de quien la sacó en el EXIF.
+function fotoConGps() {
+  return sharp({ create: { width: 64, height: 48, channels: 3, background: "#777" } })
+    .withExif({ IFD3: { GPSLatitudeRef: "S", GPSLatitude: "25/1 17/1 0/1", GPSLongitudeRef: "W", GPSLongitude: "57/1 38/1 0/1" } })
+    .jpeg()
+    .toBuffer()
+}
 
 test("importa una sola vez los reportes del buzón de GitHub Pages y los borra de allá", async (t) => {
   // Copia aislada: los módulos resuelven ../data y ../uploads_baches desde su ubicación.
@@ -12,7 +21,7 @@ test("importa una sola vez los reportes del buzón de GitHub Pages y los borra d
     if (db?.open) db.close()
     fs.rmSync(copia, { recursive: true, force: true })
   })
-  for (const archivo of ["db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js"]) {
+  for (const archivo of ["db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js", "services/archivosService.js"]) {
     fs.mkdirSync(path.dirname(path.join(copia, archivo)), { recursive: true })
     fs.copyFileSync(path.join(backend, archivo), path.join(copia, archivo))
   }
@@ -28,7 +37,8 @@ test("importa una sola vez los reportes del buzón de GitHub Pages y los borra d
     [id, { id, direccion: "Calle Palma", latitud: -25.28, longitud: -57.63, comentario: "Rompió una llanta", analisis }],
     ["sin-uuid", { id: "sin-uuid", direccion: "X", latitud: 0, longitud: 0, analisis }],
   ])
-  const foto = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
+  const foto = await fotoConGps()
+  assert.ok((await sharp(foto).metadata()).exif)
   const pedidos = []
   async function fetch(url, opciones) {
     assert.equal(opciones.headers.Authorization, "Bearer clave")
@@ -52,7 +62,11 @@ test("importa una sola vez los reportes del buzón de GitHub Pages y los borra d
   assert.equal(filas[0].estado, "pendiente")
   assert.equal(filas[0].nivel_peligro, 8)
   assert.equal(filas[0].comentario_incidente, "Rompió una llanta")
-  assert.deepEqual(fs.readFileSync(path.join(copia, "uploads_baches", filas[0].archivo_path)), foto)
+  // Se guarda la foto, pero sin la ubicación de quien la sacó.
+  const guardada = await sharp(fs.readFileSync(path.join(copia, "uploads_baches", filas[0].archivo_path))).metadata()
+  assert.equal(guardada.format, "jpeg")
+  assert.equal(guardada.width, 64)
+  assert.equal(guardada.exif, undefined)
 
   // Si el borrado remoto falló antes, el mismo reporte vuelve: no se duplica.
   buzon.set(id, { id, direccion: "Calle Palma", latitud: -25.28, longitud: -57.63, analisis })
@@ -70,7 +84,7 @@ test("un reporte con problemas no traba la importación de los demás", async (t
     if (db?.open) db.close()
     fs.rmSync(copia, { recursive: true, force: true })
   })
-  for (const archivo of ["db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js"]) {
+  for (const archivo of ["db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js", "services/archivosService.js"]) {
     fs.mkdirSync(path.dirname(path.join(copia, archivo)), { recursive: true })
     fs.copyFileSync(path.join(backend, archivo), path.join(copia, archivo))
   }
@@ -86,7 +100,7 @@ test("un reporte con problemas no traba la importación de los demás", async (t
   const caido = "22222222-2222-4222-8222-222222222222"
   const bueno = "33333333-3333-4333-8333-333333333333"
   const buzon = new Map([noJpeg, caido, bueno].map((id) => [id, reporte(id)]))
-  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9])
+  const jpeg = await fotoConGps()
 
   async function fetch(url, opciones) {
     const ruta = new URL(url).pathname
