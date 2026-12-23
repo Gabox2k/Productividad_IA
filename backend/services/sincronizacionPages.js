@@ -1,10 +1,8 @@
 // Copia a la base local los reportes que los vecinos hicieron desde la demo de
 // GitHub Pages. Esos reportes esperan en el buzón del Worker de Cloudflare
 // hasta que este servidor los descarga y los borra de allá.
-const crypto = require("crypto")
 const fs = require("fs")
 const path = require("path")
-const bcrypt = require("bcryptjs")
 const db = require("../db/database")
 const { guardarImagen } = require("./archivosService")
 const reportesRepo = require("../db/reportesRepo")
@@ -15,16 +13,9 @@ const EMAIL_VECINOS = "vecinos-pages@baches.local"
 const CATEGORIAS = new Set(["BAJO", "MEDIO", "ALTO", "CRÍTICO", "CRITICO"])
 const DETALLES = ["dimension_estimada", "profundidad_estimada", "ubicacion_en_via", "descripcion", "riesgos", "recomendacion"]
 
-// Cuenta a nombre de la cual quedan los reportes de Pages. Nadie puede entrar
-// con ella: su contraseña es aleatoria y no se guarda en ningún lado.
+// Cuenta a nombre de la cual quedan los reportes de Pages.
 function usuarioVecinos() {
-  const existente = usuariosRepo.buscarPorEmail(EMAIL_VECINOS)
-  if (existente) return existente
-  return usuariosRepo.crear({
-    nombre: "Vecinos (GitHub Pages)",
-    email: EMAIL_VECINOS,
-    password_hash: bcrypt.hashSync(crypto.randomBytes(32).toString("hex"), 10),
-  })
+  return usuariosRepo.cuentaDeSistema(EMAIL_VECINOS, "Vecinos (GitHub Pages)")
 }
 
 function texto(valor, max = 500) {

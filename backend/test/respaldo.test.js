@@ -55,5 +55,18 @@ test("los datos van a las carpetas configuradas y el respaldo copia la base y la
   const bases = fs.readdirSync(path.join(destino, "base"))
   assert.equal(bases.length, 2, bases.join(", "))
   assert.ok(!bases.includes(path.basename(primero.base)))
-  assert.deepEqual(fs.readdirSync(path.join(destino, "archivos")).sort(), ["a.jpg", "b.jpg"])
+  const archivos = () => fs.readdirSync(path.join(destino, "archivos")).filter((n) => !n.startsWith(".")).sort()
+  assert.deepEqual(archivos(), ["a.jpg", "b.jpg"])
+
+  // Una foto borrada del servidor sigue en el respaldo durante el plazo y
+  // después se borra también de ahí.
+  fs.rmSync(path.join(process.env.UPLOADS_DIR, "a.jpg"))
+  const dia = 24 * 60 * 60 * 1000
+  const hoy = Date.now()
+  const opciones = { db, destino, uploads: process.env.UPLOADS_DIR, conservar: 2, diasFotosBorradas: 3 }
+  assert.equal((await respaldar({ ...opciones, ahora: hoy })).archivosBorrados, 0)
+  assert.equal((await respaldar({ ...opciones, ahora: hoy + 2 * dia })).archivosBorrados, 0)
+  assert.deepEqual(archivos(), ["a.jpg", "b.jpg"])
+  assert.equal((await respaldar({ ...opciones, ahora: hoy + 3 * dia })).archivosBorrados, 1)
+  assert.deepEqual(archivos(), ["b.jpg"])
 })

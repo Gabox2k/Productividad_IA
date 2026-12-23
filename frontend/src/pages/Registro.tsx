@@ -10,6 +10,7 @@ export function Registro() {
   const [nombre, setNombre] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  const [acepta, setAcepta] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(false)
 
@@ -95,6 +96,23 @@ export function Registro() {
             />
           </div>
 
+          <label className="flex items-start gap-2 text-sm text-neutral-700">
+            <input
+              type="checkbox"
+              required
+              checked={acepta}
+              onChange={(e) => setAcepta(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-neutral-900"
+            />
+            <span>
+              Leí y acepto la{" "}
+              <Link to="/privacidad" className="font-semibold text-neutral-900 underline">
+                política de privacidad
+              </Link>
+              .
+            </span>
+          </label>
+
           {error && <p className="text-sm text-red-600">{error}</p>}
 
           <button
@@ -111,6 +129,9 @@ export function Registro() {
           <Link to="/login" className="font-semibold text-neutral-900 underline">
             Iniciá sesión
           </Link>
+        </p>
+        <p className="mt-3 text-center text-xs text-neutral-400">
+          <Link to="/privacidad" className="underline hover:text-neutral-700">Política de privacidad</Link>
         </p>
       </div>
     </div>

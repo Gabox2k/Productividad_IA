@@ -115,7 +115,7 @@ Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workfl
 | `DATA_DIR` | Carpeta de la base `app.db` (por defecto `backend/data`). |
 | `UPLOADS_DIR` | Carpeta de las fotos y videos (por defecto `backend/uploads_baches`). |
 | `TEMP_DIR` | Subidas en curso mientras se analizan (por defecto, la carpeta temporal del sistema). |
-| `BACKUP_DIR` | Si se define, el servidor respalda la base y las fotos al arrancar y una vez por día, y conserva las últimas 14 copias de la base. |
+| `BACKUP_DIR` | Si se define, el servidor respalda la base y las fotos al arrancar y una vez por día, y conserva las últimas 14 copias de la base. Una foto borrada del servidor (por ejemplo, rechazada por la IA) se borra también del respaldo 14 días después. |
 | `PORT` | Puerto del servidor (por defecto 5000). |
 | `HOST` | Interfaz donde escucha. Con un túnel o proxy en la misma máquina, `127.0.0.1` evita que se entre al puerto sin HTTPS. |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | Dónde corre Ollama y qué modelo usa (por defecto `http://localhost:11434` y `llava`). |
@@ -126,6 +126,17 @@ Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workfl
 | `NOMINATIM_USER_AGENT` | Identificación del despliegue ante Nominatim. |
 
 **No guardes la base ni las fotos en una carpeta sincronizada** (OneDrive, Dropbox, Google Drive): la sincronización bloquea y copia los archivos mientras se escriben y puede corromper la base SQLite. Poné `DATA_DIR` y `UPLOADS_DIR` en una carpeta local (por ejemplo `C:\Users\<usuario>\AppData\Local\AnalizadorBaches\`) y, si querés una copia en la nube, apuntá `BACKUP_DIR` a la carpeta sincronizada: los respaldos son archivos terminados y se sincronizan sin problema. `node scripts/respaldar.js` hace un respaldo en el momento.
+
+### Política de privacidad
+
+La app publica su política en `/privacidad`, con enlaces desde el inicio de sesión, el registro (que pide aceptarla) y el menú. Cada persona puede borrar su cuenta desde «Mi cuenta» (`/cuenta`). Quién responde por los datos y cómo contactarlo se completan al compilar el frontend, en `frontend/.env.production` (y en `frontend/.env.pages` para la demo):
+
+```
+VITE_PRIVACIDAD_RESPONSABLE=Nombre de la persona u organización
+VITE_PRIVACIDAD_CONTACTO=privacidad@ejemplo.com
+```
+
+Sin esas variables la página muestra «pendiente de publicar». Si cambiás qué datos se guardan, a quién se envían o cuánto tiempo se conservan, actualizá `frontend/src/pages/Privacidad.tsx` y su fecha. El texto es una base razonable; conviene que lo revise alguien con conocimientos legales antes de abrir la app al público.
 
 ## Build de producción
 
@@ -182,6 +193,7 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 | POST | `/api/auth/registro` | público | Crear cuenta (rol `usuario` por defecto) |
 | POST | `/api/auth/login` | público | Login, devuelve `{ token, usuario }` |
 | GET | `/api/auth/me` | autenticado | Datos de la sesión actual |
+| DELETE | `/api/auth/cuenta` | autenticado | Borra la cuenta propia (`{ password }` en el cuerpo). Borra los reportes que no llegaron al mapa con sus fotos y los votos; los reportes publicados y las reparaciones quedan a nombre de «Cuenta eliminada», sin comentario. El único administrador no puede borrarse (`409`) |
 | POST | `/api/baches` | autenticado | Crear reporte (`multipart/form-data`: `direccion`, `archivo`, opcional `latitud`/`longitud` GPS). Responde `202` al instante, con `analisis_estado: "pendiente"`; la IA lo analiza después |
 | GET | `/api/baches/:id` | autor o personal | Un reporte, con `analisis_estado` y `analisis_posicion` en la cola |
 | GET | `/api/baches/direccion-actual?lat=&lon=` | autenticado | Reverse-geocoding de coordenadas a una dirección legible |

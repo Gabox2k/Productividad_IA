@@ -88,6 +88,9 @@ export function Login() {
             Crear mi cuenta
           </Link>
         </p>
+        <p className="mt-3 text-center text-xs text-neutral-400">
+          <Link to="/privacidad" className="underline hover:text-neutral-700">Política de privacidad</Link>
+        </p>
         {esDemo && <AccesoDemo />}
       </div>
     </div>

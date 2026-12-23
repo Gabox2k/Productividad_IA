@@ -1,8 +1,11 @@
 const express = require("express")
+const fs = require("fs")
+const path = require("path")
 const bcrypt = require("bcryptjs")
 const jwt = require("jsonwebtoken")
 
 const usuariosRepo = require("../db/usuariosRepo")
+const { UPLOADS_DIR } = require("../config/rutas")
 const { requireAuth } = require("../middleware/auth")
 const { limiteLogin, limiteRegistro } = require("../middleware/seguridad")
 
@@ -102,6 +105,38 @@ router.post("/auth/login", limiteLogin, async (req, res) => {
 
 router.get("/auth/me", requireAuth, (req, res) => {
   res.json(req.usuario)
+})
+
+// Borra la cuenta propia. Pide la contraseña para que una sesión olvidada
+// abierta no alcance para borrarla; comparte el límite de intentos del login.
+router.delete("/auth/cuenta", limiteLogin, requireAuth, async (req, res) => {
+  try {
+    const password = textoDe(req.body?.password)
+    const usuario = usuariosRepo.buscarPorId(req.usuario.id)
+    const valida = await bcrypt.compare(password.slice(0, 200), usuario?.password_hash ?? HASH_FALSO)
+    // 403 y no 401: una contraseña mal escrita no debe cerrar la sesión.
+    if (!usuario || !password || !valida) {
+      return res.status(403).json({ error: "La contraseña no es correcta." })
+    }
+
+    const resultado = usuariosRepo.borrarCuenta(usuario.id)
+    if (resultado.error === "ultimo-admin") {
+      return res.status(409).json({ error: "Sos el único administrador. Nombrá a otra persona como administradora antes de borrar tu cuenta." })
+    }
+    if (resultado.error) return res.status(404).json({ error: "La cuenta no existe." })
+
+    for (const nombre of resultado.archivos) {
+      try {
+        fs.rmSync(path.join(UPLOADS_DIR, path.basename(nombre)), { force: true })
+      } catch (err) {
+        console.error(`No se pudo borrar ${nombre} de la cuenta borrada:`, err.message)
+      }
+    }
+    res.json({ ok: true })
+  } catch (err) {
+    console.error("Error en /api/auth/cuenta:", err)
+    res.status(500).json({ error: "No se pudo borrar la cuenta." })
+  }
 })
 
 module.exports = router

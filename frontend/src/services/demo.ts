@@ -197,10 +197,37 @@ async function mostrarFotos<T extends Reporte>(reporte: T): Promise<T> {
   return { ...reporte, archivo_url: archivo, reparacion_foto_url: reparacion }
 }
 
+// En la demo todo está en este navegador: se borran la cuenta, sus reportes y
+// sus fotos. Los perfiles de ejemplo no se pueden borrar.
+async function borrarCuentaDemo(password: string) {
+  const usuario = perfilActual()
+  if (Object.values(perfiles).some(p => p.id === usuario.id)) {
+    throw new Error("Los perfiles de ejemplo no se pueden borrar. Creá tu propia cuenta para probarlo.")
+  }
+  const credencial = datos().credenciales?.find(c => c.usuario_id === usuario.id)
+  if (!credencial || await derivarClave(password, credencial.sal) !== credencial.clave) {
+    throw new Error("La contraseña no es correcta.")
+  }
+  const estado = datos()
+  const propios = estado.reportes.filter(r => r.usuario_id === usuario.id)
+  estado.reportes = estado.reportes.filter(r => r.usuario_id !== usuario.id)
+  estado.usuarios = estado.usuarios.filter(u => u.id !== usuario.id)
+  estado.credenciales = estado.credenciales?.filter(c => c.usuario_id !== usuario.id)
+  guardar(estado)
+  localStorage.removeItem(clavePerfilDemo)
+  for (const r of propios) {
+    for (const referencia of [r.archivo_url, r.reparacion_foto_url]) {
+      if (referencia) await eliminarFotoLocal(referencia).catch(() => {})
+    }
+  }
+  return { ok: true }
+}
+
 export const apiDemo = {
   login: iniciarSesion,
   registro: registrarCuenta,
   async me() { return perfilActual() },
+  borrarCuenta: borrarCuentaDemo,
   async crearReporte(direccion: string, archivo: File, gps?: Coordenadas, comentario?: string) {
     const autor = perfilActual().id
     if (!gps || !(gps.lat >= -90 && gps.lat <= 90 && gps.lon >= -180 && gps.lon <= 180)) {

@@ -112,6 +112,15 @@ const apiReal = {
     return pedido<Usuario>("/api/auth/me")
   },
 
+  // Borra la cuenta propia; pide la contraseña para confirmar.
+  borrarCuenta(password: string) {
+    return pedido<{ ok: boolean }>("/api/auth/cuenta", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    })
+  },
+
   crearReporte(direccion: string, archivo: File, ubicacionGPS?: { lat: number; lon: number }, comentarioIncidente?: string) {
     const formData = new FormData()
     formData.append("direccion", direccion)

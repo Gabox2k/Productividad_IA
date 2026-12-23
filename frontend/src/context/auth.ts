@@ -9,6 +9,7 @@ export interface AuthContextValue {
   entrarDemo: (rol: Rol) => void
   registro: (nombre: string, email: string, password: string) => Promise<void>
   logout: () => void
+  borrarCuenta: (password: string) => Promise<void>
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)

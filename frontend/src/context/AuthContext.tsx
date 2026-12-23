@@ -74,5 +74,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUsuario(null)
   }
 
-  return <AuthContext value={{ usuario, cargando, avisoSesion, login, entrarDemo, registro, logout }}>{children}</AuthContext>
+  async function borrarCuenta(password: string) {
+    await api.borrarCuenta(password)
+    logout()
+    setAvisoSesion("Tu cuenta se borró. Gracias por ayudar a reportar baches.")
+  }
+
+  return (
+    <AuthContext value={{ usuario, cargando, avisoSesion, login, entrarDemo, registro, logout, borrarCuenta }}>
+      {children}
+    </AuthContext>
+  )
 }

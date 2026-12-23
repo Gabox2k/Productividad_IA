@@ -246,9 +246,12 @@ function devolverACola(id, { contarIntento, maximo }) {
     db.prepare("UPDATE reportes_baches SET analisis_estado = 'pendiente' WHERE id = ?").run(id)
     return "pendiente"
   }
-  const { analisis_intentos } = db.prepare(`
+  const fila = db.prepare(`
     UPDATE reportes_baches SET analisis_intentos = analisis_intentos + 1 WHERE id = ? RETURNING analisis_intentos
   `).get(id)
+  // El reporte ya no existe (por ejemplo, su autor borró la cuenta).
+  if (!fila) return null
+  const { analisis_intentos } = fila
   const estado = analisis_intentos >= maximo ? "error" : "pendiente"
   db.prepare("UPDATE reportes_baches SET analisis_estado = ? WHERE id = ?").run(estado, id)
   return estado

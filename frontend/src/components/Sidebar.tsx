@@ -1,4 +1,4 @@
-import { NavLink } from "react-router-dom"
+import { Link, NavLink } from "react-router-dom"
 import { useAuth } from "../context/auth"
 
 import { esDemo } from "../services/demo"
@@ -113,12 +113,22 @@ export function Sidebar({ abierto, onCerrar }: { abierto: boolean; onCerrar: () 
               <p className="truncate text-xs capitalize text-neutral-500">{usuario?.rol}{esDemo && " · Demo"}</p>
             </div>
           </div>
+          <NavLink to="/cuenta" onClick={onCerrar} className={linkClase}>
+            Mi cuenta
+          </NavLink>
           <button
             onClick={logout}
             className="w-full rounded-xl px-4 py-2 text-left text-sm font-medium text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
             {esDemo && usuario && usuario.id <= 3 ? "Cambiar de perfil" : "Cerrar sesión"}
           </button>
+          <Link
+            to="/privacidad"
+            onClick={onCerrar}
+            className="mt-1 block px-4 text-xs text-neutral-400 underline hover:text-neutral-700"
+          >
+            Política de privacidad
+          </Link>
         </div>
       </aside>
     </>
