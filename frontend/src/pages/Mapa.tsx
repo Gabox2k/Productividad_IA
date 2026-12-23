@@ -46,8 +46,18 @@ export function Mapa() {
 
   useEffect(() => {
     cargar()
-    const intervalo = setInterval(cargar, INTERVALO_ACTUALIZACION_MS)
-    return () => clearInterval(intervalo)
+    // Sin consultas mientras la pestaña está oculta; al volver, se actualiza.
+    const intervalo = setInterval(() => {
+      if (!document.hidden) cargar()
+    }, INTERVALO_ACTUALIZACION_MS)
+    const alVolver = () => {
+      if (!document.hidden) cargar()
+    }
+    document.addEventListener("visibilitychange", alVolver)
+    return () => {
+      clearInterval(intervalo)
+      document.removeEventListener("visibilitychange", alVolver)
+    }
   }, [])
 
   async function marcarReparado(id: number) {

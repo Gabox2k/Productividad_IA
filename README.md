@@ -1,5 +1,7 @@
 # Analizador de Baches
 
+[![CI](https://github.com/Gabox2k/Productividad_IA/actions/workflows/ci.yml/badge.svg)](https://github.com/Gabox2k/Productividad_IA/actions/workflows/ci.yml)
+
 Sistema web para el reporte ciudadano de baches en la vía pública. El vecino sube una foto o video del bache junto con la dirección (o su ubicación GPS actual); una IA de visión (Ollama + LLaVA) analiza la imagen y estima tamaño, profundidad, ubicación en la calzada y nivel de peligrosidad (1-10). El reporte queda geolocalizado (Nominatim/OpenStreetMap) y visible en un **mapa en vivo** al estilo Waze: cualquier usuario ve su posición GPS moviéndose en tiempo real junto con los baches pendientes cercanos reportados por otros vecinos (actualización por polling), y recibe una alerta al acercarse a uno. Los administradores tienen además una vista de gestión con todos los reportes para marcarlos como reparados — y cuando lo hacen, cualquier vecino puede confirmar o desmentir la reparación; si dice que sigue roto, el reporte vuelve automáticamente a la cola del admin.
 
 ## Arquitectura / Stack
@@ -73,7 +75,7 @@ frontend/
 ```bash
 # Backend (puerto 5000)
 cd backend
-npm install
+npm run instalar   # en vez de npm install: ver abajo
 npm start
 
 # Frontend (puerto 5173, con proxy hacia el backend)
@@ -83,6 +85,12 @@ npm run dev
 ```
 
 Abrí `http://localhost:5173` en el navegador.
+
+`npm run instalar` instala las dependencias del backend sin compilar `better-sqlite3` (el paquete ya trae el binario para Windows, Linux y macOS; compilarlo exige Visual Studio Build Tools en Windows) y después prepara `ffmpeg-static`, que descarga su ejecutable. `npm test` corre los tests del backend.
+
+### Integración continua
+
+Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)): los tests del backend y del Worker, el lint y el build del frontend, y `npm audit` de las dependencias de producción. Dependabot ([.github/dependabot.yml](.github/dependabot.yml)) abre pull requests semanales con las actualizaciones de dependencias.
 
 ### Configuración (`backend/.env`)
 
@@ -171,7 +179,7 @@ Todas las rutas autenticadas requieren `Authorization: Bearer <token>` (obtenido
 - La geocodificación usa Nominatim acotado a Paraguay (`countrycodes=py`), pero direcciones muy ambiguas o incompletas pueden ubicarse de forma incorrecta.
 - `backend/config/openrouter.js` está sin implementar (posible integración futura como alternativa a Ollama).
 - La API de geolocalización del navegador (usada en "Usar mi ubicación actual" y en el Mapa en Vivo) solo funciona en HTTPS o en `localhost`. Para probarla desde un celular en la red local hace falta HTTPS (por ejemplo, un túnel como ngrok) al desplegar.
-- La actualización del Mapa en Vivo es por polling cada 18 segundos, no push instantáneo (no hay WebSockets); es suficiente para la escala de un proyecto de tesis, pero introduce ese margen de demora entre que alguien reporta y otro usuario lo ve.
+- La actualización del Mapa en Vivo es por polling cada 18 segundos, no push instantáneo (no hay WebSockets), y eso introduce ese margen de demora entre que alguien reporta y otro usuario lo ve. Para que no pese: si nada cambió, el servidor responde `304` sin consultar la base ni mandar la lista (`ETag` por versión de los datos y por cuenta); el polling se pausa con la pestaña oculta; y las respuestas van comprimidas con gzip.
 - Cada reparación se decide por votos de los vecinos: cada cuenta responde una sola vez, y quien hizo la reparación no puede votar la suya. Cuando una opción junta `VOTOS_CONFIRMACION` votos (3 por defecto), «Sí, está reparado» cierra la consulta y «Sigue roto» devuelve el reporte a la cola de pendientes. Si el personal vuelve a repararlo, se abre una votación nueva desde cero. En la demo de GitHub Pages decide una sola respuesta, porque hay una persona por navegador.
 - Las fotos y videos se guardan sin metadatos (ubicación GPS de quien sacó la foto, modelo del teléfono, fecha), y las fotos se achican a 1920 px de lado. Para limpiar los archivos guardados antes de este cambio: `node scripts/limpiar-metadatos.js` muestra cuáles tienen metadatos y `node scripts/limpiar-metadatos.js --aplicar` los reescribe.
 - Las consultas a Nominatim y OSRM salen de a una por segundo (el límite de esos servidores públicos) y las direcciones ya consultadas se recuerdan 7 días en memoria. Con `NOMINATIM_USER_AGENT` se puede identificar el despliegue real ante Nominatim, como pide su política de uso.

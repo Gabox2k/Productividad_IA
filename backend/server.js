@@ -5,6 +5,7 @@ require("dotenv").config({ path: require("path").join(__dirname, ".env"), quiet:
 const crypto = require("crypto")
 const express = require("express")
 const cors = require("cors")
+const compression = require("compression")
 const path = require("path")
 
 if (!process.env.JWT_SECRET) {
@@ -31,6 +32,8 @@ if (process.env.TRUST_PROXY) {
 }
 
 app.use(cabecerasSeguridad)
+// gzip para JSON, HTML y JS (las fotos ya vienen comprimidas y se saltean).
+app.use(compression())
 
 // El frontend se sirve desde este mismo servidor (y en desarrollo pasa por el
 // proxy de Vite), así que no necesita CORS. Solo se habilita para los

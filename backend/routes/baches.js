@@ -127,6 +127,18 @@ function shapeReportePrivado(row) {
   return { ...shapeReporte(row), comentario_incidente: row.comentario_incidente }
 }
 
+// Los mapas piden la lista cada pocos segundos. Si nada cambió desde la última
+// vez, se responde 304 sin consultar la base ni mandar la lista de nuevo. La
+// versión incluye la cuenta porque cada respuesta trae su propio voto.
+function sinCambios(req, res, next) {
+  const etiqueta = `W/"${reportesRepo.versionDatos()}-${req.usuario.id}"`
+  res.set("ETag", etiqueta)
+  res.set("Cache-Control", "private, no-cache")
+  const recibidas = (req.headers["if-none-match"] || "").split(",").map((e) => e.trim())
+  if (recibidas.includes(etiqueta)) return res.status(304).end()
+  next()
+}
+
 // Agrega a cada reporte el conteo de votos de su reparación y el voto de quien
 // consulta, para que el frontend sepa si ya respondió.
 function conVotos(reportes, usuarioId, forma) {
@@ -267,15 +279,15 @@ router.get("/baches/ruta", requireStaff, limiteGeo, async (req, res) => {
 // Mapa en vivo: cualquier usuario autenticado puede ver los reportes de
 // todos (para detectar baches cercanos mientras se mueve), pero sin el
 // nombre/email del vecino que los cargó, a diferencia de /baches/todos.
-router.get("/baches/publicos", requireAuth, (req, res) => {
+router.get("/baches/publicos", requireAuth, sinCambios, (req, res) => {
   res.json(conVotos(reportesRepo.listarPublicos(), req.usuario.id, shapeReporte))
 })
 
-router.get("/baches/mis-reportes", requireAuth, (req, res) => {
+router.get("/baches/mis-reportes", requireAuth, sinCambios, (req, res) => {
   res.json(conVotos(reportesRepo.listarPorUsuario(req.usuario.id), req.usuario.id, shapeReportePrivado))
 })
 
-router.get("/baches/todos", requireStaff, (req, res) => {
+router.get("/baches/todos", requireStaff, sinCambios, (req, res) => {
   res.json(conVotos(reportesRepo.listarTodos(), req.usuario.id, shapeReportePrivado))
 })
 

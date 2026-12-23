@@ -26,12 +26,21 @@ export function useReportesCiudadanos(listar: () => Promise<Reporte[]>) {
 
   useEffect(() => {
     cargar()
-    const intervalo = window.setInterval(cargar, 18000)
-    window.addEventListener("focus", cargar)
+    // Con la pestaña oculta (otra app en primer plano, pantalla apagada) no se
+    // consulta: nadie ve el mapa. Al volver se actualiza en el momento.
+    const intervalo = window.setInterval(() => {
+      if (!document.hidden) cargar()
+    }, 18000)
+    const alVolver = () => {
+      if (!document.hidden) cargar()
+    }
+    window.addEventListener("focus", alVolver)
+    document.addEventListener("visibilitychange", alVolver)
     return () => {
       ultimaCarga.current++
       window.clearInterval(intervalo)
-      window.removeEventListener("focus", cargar)
+      window.removeEventListener("focus", alVolver)
+      document.removeEventListener("visibilitychange", alVolver)
     }
   }, [cargar])
 

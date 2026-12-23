@@ -15,6 +15,7 @@ export function guardarToken(token: string) {
 }
 
 export function borrarToken() {
+  ultimasRespuestas.clear()
   if (esDemo) cerrarSesionDemo()
   else localStorage.removeItem(TOKEN_KEY)
 }
@@ -28,7 +29,34 @@ export class ApiError extends Error {
   }
 }
 
-async function pedido<T>(url: string, opciones: RequestInit = {}, autenticado = true): Promise<T> {
+// Última respuesta de cada listado que se consulta seguido (los mapas). El
+// servidor contesta 304 si no cambió nada y se reutiliza la misma: además de
+// no descargar la lista otra vez, al ser el mismo objeto React no redibuja.
+const ultimasRespuestas = new Map<string, { token: string | null; etiqueta: string; datos: unknown }>()
+
+async function listado<T>(url: string): Promise<T> {
+  const token = obtenerToken()
+  const anterior = ultimasRespuestas.get(url)
+  const headers = new Headers()
+  if (anterior && anterior.token === token) headers.set("If-None-Match", anterior.etiqueta)
+
+  let etiqueta: string | null = null
+  let sinCambios = false
+  const datos = await pedido<T>(url, { headers, cache: "no-store" }, true, (res) => {
+    etiqueta = res.headers.get("ETag")
+    sinCambios = res.status === 304
+  })
+  if (sinCambios && anterior) return anterior.datos as T
+  if (etiqueta) ultimasRespuestas.set(url, { token, etiqueta, datos })
+  return datos
+}
+
+async function pedido<T>(
+  url: string,
+  opciones: RequestInit = {},
+  autenticado = true,
+  alResponder?: (res: Response) => void,
+): Promise<T> {
   const token = autenticado ? obtenerToken() : null
   const headers = new Headers(opciones.headers)
   if (token) headers.set("Authorization", `Bearer ${token}`)
@@ -40,6 +68,9 @@ async function pedido<T>(url: string, opciones: RequestInit = {}, autenticado = 
     if (err instanceof TypeError) throw new ApiError("No se pudo conectar con el servidor. Volvé a intentar.", 0)
     throw err
   }
+
+  alResponder?.(res)
+  if (res.status === 304) return null as T
 
   let data: unknown = null
   try {
@@ -102,15 +133,15 @@ const apiReal = {
   },
 
   misReportes() {
-    return pedido<Reporte[]>("/api/baches/mis-reportes")
+    return listado<Reporte[]>("/api/baches/mis-reportes")
   },
 
   todosLosReportes() {
-    return pedido<Reporte[]>("/api/baches/todos")
+    return listado<Reporte[]>("/api/baches/todos")
   },
 
   reportesPublicos() {
-    return pedido<Reporte[]>("/api/baches/publicos")
+    return listado<Reporte[]>("/api/baches/publicos")
   },
 
   // La evidencia (foto del bache reparado + materiales usados) es obligatoria

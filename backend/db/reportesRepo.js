@@ -10,6 +10,15 @@ const TTL_RECLAMO_SEGUNDOS = 60
 // Así una sola cuenta no puede cambiar el estado para todos.
 const VOTOS_NECESARIOS = Math.max(1, Number.parseInt(process.env.VOTOS_CONFIRMACION, 10) || 3)
 
+// Cambia cada vez que se escribe algo en la base (cualquier tabla): sirve para
+// saber, sin volver a consultar, si un listado puede haber cambiado.
+// `total_changes()` cuenta las filas modificadas por esta conexión, que es la
+// única que usa el servidor.
+const ARRANQUE = Date.now().toString(36)
+function versionDatos() {
+  return `${ARRANQUE}-${db.prepare("SELECT total_changes() AS n").get().n}`
+}
+
 function crear(reporte) {
   const stmt = db.prepare(`
     INSERT INTO reportes_baches (
@@ -180,6 +189,7 @@ function liberar(id, usuario_id) {
 }
 
 module.exports = {
+  versionDatos,
   crear,
   buscarPorId,
   listarPorUsuario,
