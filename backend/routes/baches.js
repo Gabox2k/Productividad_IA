@@ -4,9 +4,10 @@ const path = require("path")
 const fs = require("fs")
 const { cola } = require("../services/colaAnalisis")
 const { guardarImagen, guardarVideo } = require("../services/archivosService")
+const { almacen } = require("../services/almacen")
 const { leerCoordenadas, geocodificarDireccion, direccionDesdeCoordenadas, obtenerRuta } = require("../services/geoService")
 const reportesRepo = require("../db/reportesRepo")
-const { requireAuth, requireStaff } = require("../middleware/auth")
+const { requireAuth, requireStaff, leerId } = require("../middleware/auth")
 const { limiteReportes, limiteGeo } = require("../middleware/seguridad")
 
 const router = express.Router()
@@ -23,8 +24,17 @@ const EXT_POR_MIME = {
   "image/gif": ".gif",
   "image/bmp": ".bmp",
 }
-// Rutas absolutas y configurables (ver config/rutas.js).
-const { UPLOADS_DIR, TEMP_DIR } = require("../config/rutas")
+// Ruta absoluta y configurable (ver config/rutas.js).
+const { TEMP_DIR } = require("../config/rutas")
+
+// Un archivo ya guardado cuyo reporte no llegó a la base no debe quedar suelto.
+async function borrarGuardado(nombre) {
+  try {
+    if (nombre) await almacen().borrar(nombre)
+  } catch (err) {
+    console.error(`No se pudo borrar ${nombre}:`, err.message)
+  }
+}
 
 function borrarSiExiste(rutaArchivo) {
   try {
@@ -129,21 +139,21 @@ function shapeReporte(row) {
 
 // Lo que ve quien cargó el reporte (y el personal): incluye el comentario y
 // cómo va el análisis de la IA.
-function shapeReportePrivado(row) {
+async function shapeReportePrivado(row) {
   const estado = row.analisis_estado ?? "listo"
   return {
     ...shapeReporte(row),
     comentario_incidente: row.comentario_incidente,
     analisis_estado: estado,
-    analisis_posicion: estado === "pendiente" || estado === "analizando" ? reportesRepo.posicionEnCola(row.id) : null,
+    analisis_posicion: estado === "pendiente" || estado === "analizando" ? await reportesRepo.posicionEnCola(row.id) : null,
   }
 }
 
 // Los mapas piden la lista cada pocos segundos. Si nada cambió desde la última
 // vez, se responde 304 sin consultar la base ni mandar la lista de nuevo. La
 // versión incluye la cuenta porque cada respuesta trae su propio voto.
-function sinCambios(req, res, next) {
-  const etiqueta = `W/"${reportesRepo.versionDatos()}-${req.usuario.id}"`
+async function sinCambios(req, res, next) {
+  const etiqueta = `W/"${await reportesRepo.versionDatos()}-${req.usuario.id}"`
   res.set("ETag", etiqueta)
   res.set("Cache-Control", "private, no-cache")
   const recibidas = (req.headers["if-none-match"] || "").split(",").map((e) => e.trim())
@@ -153,9 +163,13 @@ function sinCambios(req, res, next) {
 
 // Agrega a cada reporte el conteo de votos de su reparación y el voto de quien
 // consulta, para que el frontend sepa si ya respondió.
-function conVotos(reportes, usuarioId, forma) {
-  const votos = reportesRepo.votosAbiertos(usuarioId)
-  return reportes.map((row) => ({ ...forma(row), ...reportesRepo.resumenVotos(votos.get(row.id)) }))
+async function conVotos(reportes, usuarioId, forma) {
+  const votos = await reportesRepo.votosAbiertos(usuarioId)
+  return Promise.all(reportes.map(async (row) => ({ ...(await forma(row)), ...reportesRepo.resumenVotos(votos.get(row.id)) })))
+}
+
+async function unoConVotos(reporte, usuarioId) {
+  return (await conVotos([reporte], usuarioId, shapeReportePrivado))[0]
 }
 
 router.post("/baches", requireAuth, limiteReportes, (req, res) => {
@@ -206,7 +220,7 @@ async function procesarReporte(req, res, archivo) {
     return res.status(400).json({ error: ERROR_GPS })
   }
 
-  if (reportesRepo.contarEnCola() >= MAX_EN_COLA) {
+  if (await reportesRepo.contarEnCola() >= MAX_EN_COLA) {
     borrarSiExiste(archivo.path)
     res.set("Retry-After", "600")
     return res.status(503).json({ error: "Hay muchos reportes esperando el análisis. Probá de nuevo en unos minutos." })
@@ -228,8 +242,8 @@ async function procesarReporte(req, res, archivo) {
   let nombrePersistido
   try {
     nombrePersistido = esVideo
-      ? await guardarVideo(rutaArchivo, UPLOADS_DIR, path.extname(nombreOriginal) || ".mp4")
-      : await guardarImagen(rutaArchivo, UPLOADS_DIR)
+      ? await guardarVideo(rutaArchivo, path.extname(nombreOriginal) || ".mp4")
+      : await guardarImagen(rutaArchivo)
   } catch {
     borrarSiExiste(rutaArchivo)
     return res.status(400).json({ error: esVideo
@@ -240,19 +254,25 @@ async function procesarReporte(req, res, archivo) {
 
   // El reporte queda en la cola y la IA lo analiza después: el vecino no
   // espera, y la pantalla le va mostrando el estado.
-  const reporte = reportesRepo.crear({
-    usuario_id: req.usuario.id,
-    archivo_path: nombrePersistido,
-    archivo_tipo: esVideo ? "video" : "imagen",
-    direccion,
-    latitud: ubicacion.lat,
-    longitud: ubicacion.lon,
-    comentario_incidente: comentario.trim() || null,
-    analisis_estado: "pendiente",
-  })
+  let reporte
+  try {
+    reporte = await reportesRepo.crear({
+      usuario_id: req.usuario.id,
+      archivo_path: nombrePersistido,
+      archivo_tipo: esVideo ? "video" : "imagen",
+      direccion,
+      latitud: ubicacion.lat,
+      longitud: ubicacion.lon,
+      comentario_incidente: comentario.trim() || null,
+      analisis_estado: "pendiente",
+    })
+  } catch (err) {
+    await borrarGuardado(nombrePersistido)
+    throw err
+  }
   cola().avisar()
 
-  res.status(202).json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
+  res.status(202).json(await unoConVotos(reporte, req.usuario.id))
 }
 
 router.get("/baches/direccion-actual", requireAuth, limiteGeo, async (req, res) => {
@@ -294,16 +314,16 @@ router.get("/baches/ruta", requireStaff, limiteGeo, async (req, res) => {
 // Mapa en vivo: cualquier usuario autenticado puede ver los reportes de
 // todos (para detectar baches cercanos mientras se mueve), pero sin el
 // nombre/email del vecino que los cargó, a diferencia de /baches/todos.
-router.get("/baches/publicos", requireAuth, sinCambios, (req, res) => {
-  res.json(conVotos(reportesRepo.listarPublicos(), req.usuario.id, shapeReporte))
+router.get("/baches/publicos", requireAuth, sinCambios, async (req, res) => {
+  res.json(await conVotos(await reportesRepo.listarPublicos(), req.usuario.id, shapeReporte))
 })
 
-router.get("/baches/mis-reportes", requireAuth, sinCambios, (req, res) => {
-  res.json(conVotos(reportesRepo.listarPorUsuario(req.usuario.id), req.usuario.id, shapeReportePrivado))
+router.get("/baches/mis-reportes", requireAuth, sinCambios, async (req, res) => {
+  res.json(await conVotos(await reportesRepo.listarPorUsuario(req.usuario.id), req.usuario.id, shapeReportePrivado))
 })
 
-router.get("/baches/todos", requireStaff, sinCambios, (req, res) => {
-  res.json(conVotos(reportesRepo.listarTodos(), req.usuario.id, shapeReportePrivado))
+router.get("/baches/todos", requireStaff, sinCambios, async (req, res) => {
+  res.json(await conVotos(await reportesRepo.listarTodos(), req.usuario.id, shapeReportePrivado))
 })
 
 // Reclama (o renueva) un bache como "en progreso" para el modo seguimiento:
@@ -311,16 +331,19 @@ router.get("/baches/todos", requireStaff, sinCambios, (req, res) => {
 // candidato. El trabajador lo renueva periódicamente mientras lo tiene como
 // objetivo; si deja de renovarlo (cerró la pestaña, cambió de bache), expira
 // solo y vuelve a estar disponible para cualquiera.
-router.post("/baches/:id/reclamar", requireStaff, (req, res) => {
-  const reporte = reportesRepo.reclamar(req.params.id, req.usuario.id)
+router.post("/baches/:id/reclamar", requireStaff, async (req, res) => {
+  const id = leerId(req.params.id)
+  if (!id) return res.status(404).json({ error: "Reporte no encontrado." })
+  const reporte = await reportesRepo.reclamar(id, req.usuario.id)
   if (!reporte) {
     return res.status(409).json({ error: "Otro trabajador ya está atendiendo este bache." })
   }
-  res.json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
+  res.json(await unoConVotos(reporte, req.usuario.id))
 })
 
-router.post("/baches/:id/liberar", requireStaff, (req, res) => {
-  reportesRepo.liberar(req.params.id, req.usuario.id)
+router.post("/baches/:id/liberar", requireStaff, async (req, res) => {
+  const id = leerId(req.params.id)
+  if (id) await reportesRepo.liberar(id, req.usuario.id)
   res.json({ ok: true })
 })
 
@@ -329,14 +352,15 @@ router.post("/baches/:id/liberar", requireStaff, (req, res) => {
 // conserva el marcado directo de un clic, porque su rol es de supervisión y a
 // veces cierra reportes que no reparó él.
 // Un reporte puntual, para seguir su análisis: solo quien lo cargó o el personal.
-router.get("/baches/:id", requireAuth, (req, res) => {
-  const reporte = reportesRepo.buscarPorId(Number(req.params.id))
+router.get("/baches/:id", requireAuth, async (req, res) => {
+  const id = leerId(req.params.id)
+  const reporte = id && await reportesRepo.buscarPorId(id)
   const esStaff = ["admin", "trabajador"].includes(req.usuario.rol)
   if (!reporte || (reporte.usuario_id !== req.usuario.id && !esStaff)) {
     return res.status(404).json({ error: "Reporte no encontrado." })
   }
   res.set("Cache-Control", "no-store")
-  res.json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
+  res.json(await unoConVotos(reporte, req.usuario.id))
 })
 
 router.patch("/baches/:id/reparado", requireStaff, (req, res) => {
@@ -380,7 +404,8 @@ async function procesarReparacion(req, res, foto) {
     return res.status(400).json({ error: `La descripción no puede superar los ${MAX_MATERIALES} caracteres.` })
   }
 
-  const actual = reportesRepo.buscarPorId(req.params.id)
+  const id = leerId(req.params.id)
+  const actual = id && await reportesRepo.buscarPorId(id)
   if (!actual) {
     borrarSiExiste(foto?.path)
     return res.status(404).json({ error: "Reporte no encontrado." })
@@ -393,7 +418,7 @@ async function procesarReparacion(req, res, foto) {
   let fotoPersistida = null
   if (foto) {
     try {
-      fotoPersistida = await guardarImagen(path.resolve(foto.path), UPLOADS_DIR)
+      fotoPersistida = await guardarImagen(path.resolve(foto.path))
     } catch {
       borrarSiExiste(foto.path)
       return res.status(400).json({ error: "No se pudo leer la foto. Probá con otra imagen (JPG o PNG)." })
@@ -401,15 +426,22 @@ async function procesarReparacion(req, res, foto) {
     borrarSiExiste(foto.path)
   }
 
-  const reporte = reportesRepo.marcarReparado(req.params.id, {
-    usuario_id: req.usuario.id,
-    foto_path: fotoPersistida,
-    materiales: materiales || null,
-  })
+  let reporte
+  try {
+    reporte = await reportesRepo.marcarReparado(id, {
+      usuario_id: req.usuario.id,
+      foto_path: fotoPersistida,
+      materiales: materiales || null,
+    })
+  } catch (err) {
+    await borrarGuardado(fotoPersistida)
+    throw err
+  }
   if (!reporte) {
+    await borrarGuardado(fotoPersistida)
     return res.status(404).json({ error: "Reporte no encontrado." })
   }
-  res.json(conVotos([reporte], req.usuario.id, shapeReportePrivado)[0])
+  res.json(await unoConVotos(reporte, req.usuario.id))
 }
 
 const ERRORES_VOTO = {
@@ -422,8 +454,9 @@ const ERRORES_VOTO = {
 // Cada vecino vota una vez por reparación; el estado cambia recién cuando
 // varios coinciden (ver VOTOS_CONFIRMACION en reportesRepo).
 function votarReparacion(voto) {
-  return (req, res) => {
-    const resultado = reportesRepo.votar(req.params.id, req.usuario.id, voto)
+  return async (req, res) => {
+    const id = leerId(req.params.id)
+    const resultado = id ? await reportesRepo.votar(id, req.usuario.id, voto) : { error: "no-encontrado" }
     if (resultado.reporte) return res.json(resultado.reporte)
     const [estado, error] = ERRORES_VOTO[resultado.error]
     return res.status(estado).json({ error })

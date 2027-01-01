@@ -4,6 +4,8 @@ const fs = require("node:fs")
 const path = require("node:path")
 const sharp = require("sharp")
 
+process.env.DATABASE_URL = "pglite:memoria"
+
 // Foto JPEG real con la ubicación GPS de quien la sacó en el EXIF.
 function fotoConGps() {
   return sharp({ create: { width: 64, height: 48, channels: 3, background: "#777" } })
@@ -17,11 +19,11 @@ test("importa una sola vez los reportes del buzón de GitHub Pages y los borra d
   const backend = path.resolve(__dirname, "..")
   const copia = fs.mkdtempSync(path.join(backend, ".prueba-pages-"))
   let db
-  t.after(() => {
-    if (db?.open) db.close()
+  t.after(async () => {
+    await db?.cerrar()
     fs.rmSync(copia, { recursive: true, force: true })
   })
-  for (const archivo of ["config/rutas.js", "db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js", "services/archivosService.js"]) {
+  for (const archivo of ["config/rutas.js", "db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js", "services/archivosService.js", "services/almacen.js", "middleware/seguridad.js"]) {
     fs.mkdirSync(path.dirname(path.join(copia, archivo)), { recursive: true })
     fs.copyFileSync(path.join(backend, archivo), path.join(copia, archivo))
   }
@@ -55,7 +57,7 @@ test("importa una sola vez los reportes del buzón de GitHub Pages y los borra d
 
   assert.equal(await sincronizar(), 1)
   assert.equal(buzon.size, 0)
-  const filas = db.prepare("SELECT r.*, u.nombre FROM reportes_baches r JOIN usuarios u ON u.id = r.usuario_id").all()
+  const filas = await db.todos("SELECT r.*, u.nombre FROM reportes_baches r JOIN usuarios u ON u.id = r.usuario_id")
   assert.equal(filas.length, 1)
   assert.equal(filas[0].origen_pages_id, id)
   assert.equal(filas[0].nombre, "Vecinos (GitHub Pages)")
@@ -71,7 +73,7 @@ test("importa una sola vez los reportes del buzón de GitHub Pages y los borra d
   // Si el borrado remoto falló antes, el mismo reporte vuelve: no se duplica.
   buzon.set(id, { id, direccion: "Calle Palma", latitud: -25.28, longitud: -57.63, analisis })
   assert.equal(await sincronizar(), 0)
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM reportes_baches").get().n, 1)
+  assert.equal((await db.uno("SELECT COUNT(*)::int AS n FROM reportes_baches")).n, 1)
   assert.equal(buzon.size, 0)
   assert.ok(!pedidos.includes(`GET /sincronizar/sin-uuid/foto`))
 })
@@ -80,11 +82,11 @@ test("un reporte con problemas no traba la importación de los demás", async (t
   const backend = path.resolve(__dirname, "..")
   const copia = fs.mkdtempSync(path.join(backend, ".prueba-pages-cola-"))
   let db
-  t.after(() => {
-    if (db?.open) db.close()
+  t.after(async () => {
+    await db?.cerrar()
     fs.rmSync(copia, { recursive: true, force: true })
   })
-  for (const archivo of ["config/rutas.js", "db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js", "services/archivosService.js"]) {
+  for (const archivo of ["config/rutas.js", "db/database.js", "db/reportesRepo.js", "db/usuariosRepo.js", "services/sincronizacionPages.js", "services/archivosService.js", "services/almacen.js", "middleware/seguridad.js"]) {
     fs.mkdirSync(path.dirname(path.join(copia, archivo)), { recursive: true })
     fs.copyFileSync(path.join(backend, archivo), path.join(copia, archivo))
   }
@@ -118,5 +120,5 @@ test("un reporte con problemas no traba la importación de los demás", async (t
   assert.equal(await sincronizar(), 1)
   // La foto inválida se descarta; el que falló por la red queda para reintentar.
   assert.deepEqual([...buzon.keys()], [caido])
-  assert.deepEqual(db.prepare("SELECT origen_pages_id FROM reportes_baches").all(), [{ origen_pages_id: bueno }])
+  assert.deepEqual(await db.todos("SELECT origen_pages_id FROM reportes_baches"), [{ origen_pages_id: bueno }])
 })

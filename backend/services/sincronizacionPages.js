@@ -1,14 +1,11 @@
 // Copia a la base local los reportes que los vecinos hicieron desde la demo de
 // GitHub Pages. Esos reportes esperan en el buzón del Worker de Cloudflare
 // hasta que este servidor los descarga y los borra de allá.
-const fs = require("fs")
-const path = require("path")
-const db = require("../db/database")
 const { guardarImagen } = require("./archivosService")
+const { almacen } = require("./almacen")
 const reportesRepo = require("../db/reportesRepo")
 const usuariosRepo = require("../db/usuariosRepo")
 
-const { UPLOADS_DIR } = require("../config/rutas")
 const EMAIL_VECINOS = "vecinos-pages@baches.local"
 const CATEGORIAS = new Set(["BAJO", "MEDIO", "ALTO", "CRÍTICO", "CRITICO"])
 const DETALLES = ["dimension_estimada", "profundidad_estimada", "ubicacion_en_via", "descripcion", "riesgos", "recomendacion"]
@@ -38,10 +35,6 @@ function leerReporte(r) {
   }
 }
 
-function yaImportado(id) {
-  return db.prepare("SELECT 1 FROM reportes_baches WHERE origen_pages_id = ?").get(id) !== undefined
-}
-
 function crearSincronizador({ url, token, fetch: pedir = globalThis.fetch, registrar = console } = {}) {
   const base = url.replace(/\/+$/, "")
   const headers = { Authorization: `Bearer ${token}` }
@@ -53,7 +46,7 @@ function crearSincronizador({ url, token, fetch: pedir = globalThis.fetch, regis
   }
 
   async function importar(r) {
-    if (yaImportado(r.id)) return false
+    if (await reportesRepo.yaImportadoDePages(r.id)) return false
     const datos = leerReporte(r)
     if (!datos) {
       registrar.warn(`Reporte ${r?.id} de GitHub Pages descartado: datos inválidos.`)
@@ -71,7 +64,7 @@ function crearSincronizador({ url, token, fetch: pedir = globalThis.fetch, regis
     // Sin metadatos, igual que las fotos que se suben al servidor.
     let nombre
     try {
-      nombre = await guardarImagen(foto, UPLOADS_DIR)
+      nombre = await guardarImagen(foto)
     } catch (err) {
       // Una foto que no se puede decodificar no se va a arreglar sola: se
       // descarta. Cualquier otro error (disco lleno, etc.) se reintenta.
@@ -80,12 +73,13 @@ function crearSincronizador({ url, token, fetch: pedir = globalThis.fetch, regis
       return false
     }
     try {
-      const nuevo = reportesRepo.crear({
-        ...datos, usuario_id: usuarioVecinos().id, archivo_path: nombre, archivo_tipo: "imagen",
+      await reportesRepo.crear({
+        ...datos, usuario_id: (await usuarioVecinos()).id, archivo_path: nombre, archivo_tipo: "imagen", origen_pages_id: r.id,
       })
-      db.prepare("UPDATE reportes_baches SET origen_pages_id = ? WHERE id = ?").run(r.id, nuevo.id)
     } catch (err) {
-      fs.rmSync(path.join(UPLOADS_DIR, nombre), { force: true })
+      await almacen().borrar(nombre).catch(() => {})
+      // Ya estaba importado (otra pasada lo guardó recién): solo falta borrarlo del buzón.
+      if (err.code === "23505") return false
       throw err
     }
     return true

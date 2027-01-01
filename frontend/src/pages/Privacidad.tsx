@@ -6,7 +6,7 @@ import { esDemo } from "../services/demo"
 // VITE_PRIVACIDAD_RESPONSABLE y VITE_PRIVACIDAD_CONTACTO (ver README).
 const RESPONSABLE = import.meta.env.VITE_PRIVACIDAD_RESPONSABLE?.trim() || ""
 const CONTACTO = import.meta.env.VITE_PRIVACIDAD_CONTACTO?.trim() || ""
-const ACTUALIZADA = "23 de diciembre de 2026"
+const ACTUALIZADA = "1 de enero de 2027"
 
 function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
@@ -111,6 +111,12 @@ export function Privacidad() {
             <li>
               <strong>Análisis de las fotos:</strong> en la app principal, la inteligencia artificial que analiza las
               fotos funciona en nuestro propio servidor; las fotos no se envían a otras empresas para analizarlas.
+            </li>
+            <li>
+              <strong>Almacenamiento de las fotos:</strong> las fotos y los videos de los reportes se guardan en
+              Cloudflare R2, un servicio de almacenamiento de Cloudflare cuyos servidores pueden estar fuera del país.
+              Allí no son públicas: solo se ven a través de la app. Tu cuenta y el resto de los datos quedan en nuestra
+              base de datos.
             </li>
           </ul>
         </Seccion>

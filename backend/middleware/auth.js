@@ -1,7 +1,16 @@
 const jwt = require("jsonwebtoken")
 const usuariosRepo = require("../db/usuariosRepo")
 
-function requireAuth(req, res, next) {
+// Los id de la base son INTEGER de PostgreSQL: uno más grande haría fallar la consulta.
+const ID_MAXIMO = 2147483647
+
+// Devuelve el id numérico válido, o null.
+function leerId(valor) {
+  const id = typeof valor === "string" && /^\d{1,10}$/.test(valor) ? Number(valor) : valor
+  return Number.isSafeInteger(id) && id > 0 && id <= ID_MAXIMO ? id : null
+}
+
+async function requireAuth(req, res, next) {
   const header = req.headers.authorization || ""
   const token = header.startsWith("Bearer ") ? header.slice(7) : null
 
@@ -16,7 +25,8 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: "Sesión inválida o expirada." })
   }
 
-  const usuario = Number.isSafeInteger(payload?.id) && usuariosRepo.buscarPorId(payload.id)
+  const id = Number.isSafeInteger(payload?.id) ? leerId(payload.id) : null
+  const usuario = id && await usuariosRepo.buscarPorId(id)
   if (!usuario) return res.status(401).json({ error: "Sesión inválida." })
 
   // Los tokens anteriores a la migración pertenecen a la versión inicial.
@@ -30,14 +40,13 @@ function requireAuth(req, res, next) {
 
 // Middleware genérico: solo deja pasar a los roles indicados.
 function requireRole(...rolesPermitidos) {
-  return (req, res, next) => {
+  return (req, res, next) =>
     requireAuth(req, res, () => {
       if (!rolesPermitidos.includes(req.usuario.rol)) {
         return res.status(403).json({ error: "No tenés permisos para realizar esta acción." })
       }
       next()
     })
-  }
 }
 
 const requireAdmin = requireRole("admin")
@@ -45,4 +54,4 @@ const requireAdmin = requireRole("admin")
 // los reportes, igual que el admin.
 const requireStaff = requireRole("admin", "trabajador")
 
-module.exports = { requireAuth, requireRole, requireAdmin, requireStaff }
+module.exports = { requireAuth, requireRole, requireAdmin, requireStaff, leerId }

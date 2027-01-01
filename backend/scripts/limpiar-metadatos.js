@@ -1,6 +1,8 @@
 // Borra los metadatos (ubicación GPS, modelo del teléfono, fecha) de las fotos
 // y videos que ya estaban guardados antes de que el servidor los limpiara al
 // recibirlos. Cada archivo conserva su nombre, así la base no cambia.
+// Trabaja sobre la carpeta UPLOADS_DIR: correlo antes de migrar las fotos a R2
+// (lo que se guarda en R2 ya pasó por la limpieza).
 // Uso: node scripts/limpiar-metadatos.js          (muestra qué haría)
 //      node scripts/limpiar-metadatos.js --aplicar (los reescribe)
 

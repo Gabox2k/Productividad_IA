@@ -26,11 +26,46 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      # better-sqlite3 trae binarios ya compilados: se instala sin scripts para
-      # no compilarlo y solo se prepara ffmpeg-static (ver "instalar").
+      # Se instala sin scripts y solo se prepara ffmpeg-static (ver "instalar").
+      # Las pruebas usan PGlite (PostgreSQL en memoria): no necesitan Docker.
       - run: npm run instalar
       - run: npm test
       - run: npm audit --omit=dev --audit-level=high
+
+  postgres:
+    name: Backend (esquema en PostgreSQL 17)
+    runs-on: ubuntu-latest
+    # La misma versión que levanta backend/docker-compose.yml.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: baches
+          POSTGRES_USER: baches
+          POSTGRES_PASSWORD: baches
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U baches -d baches"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://baches:baches@127.0.0.1:5432/baches
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm run instalar
+      # Dos veces: la segunda comprueba que volver a crear el esquema no rompe nada.
+      - name: Crear el esquema
+        run: |
+          for vez in 1 2; do
+            node -e "const db = require('./db/database'); db.listo.then(() => db.uno('SELECT COUNT(*) AS n FROM usuarios')).then((r) => { console.log('Esquema listo, usuarios:', r.n); return db.cerrar() }).catch((e) => { console.error(e); process.exit(1) })"
+          done
 
   frontend:
     name: Frontend (lint y build)

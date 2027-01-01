@@ -19,8 +19,10 @@ async function iaDisponible() {
 
 async function estadoDeSalud() {
   let base = false
+  let enCola = null
   try {
-    base = db.prepare("SELECT 1 AS ok").get().ok === 1
+    base = (await db.uno("SELECT 1 AS ok")).ok === 1
+    enCola = await reportesRepo.contarEnCola()
   } catch {
     base = false
   }
@@ -30,7 +32,7 @@ async function estadoDeSalud() {
     ok: base,
     base,
     ia: await iaDisponible(),
-    en_cola: reportesRepo.contarEnCola(),
+    en_cola: enCola,
     activo_desde_segundos: Math.round((Date.now() - INICIO) / 1000),
   }
 }

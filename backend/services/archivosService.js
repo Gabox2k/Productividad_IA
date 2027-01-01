@@ -2,13 +2,14 @@
 // fotos del celular traen la ubicación GPS exacta de quien sacó la foto (que
 // puede ser su casa), el modelo del teléfono y la fecha. Como los archivos se
 // publican en el mapa, hay que borrar todo eso antes de guardarlos.
-const crypto = require("crypto")
 const fs = require("fs")
+const os = require("os")
 const path = require("path")
 const { promisify } = require("util")
 const { execFile: execFileCb } = require("child_process")
 const sharp = require("sharp")
 const ffmpegStatic = require("ffmpeg-static")
+const { almacen, nombreNuevo } = require("./almacen")
 
 const execFile = promisify(execFileCb)
 
@@ -22,10 +23,6 @@ const FFMPEG = process.env.FFMPEG_PATH || ffmpegStatic
 const LADO_MAXIMO = 1920
 const CALIDAD_JPEG = 82
 
-function nombreNuevo(extension) {
-  return `${crypto.randomUUID()}${extension}`
-}
-
 // Recodifica la imagen a JPEG: sharp no copia los metadatos (EXIF, GPS, XMP)
 // salvo que se le pida. `rotate()` sin argumentos aplica antes la orientación
 // del EXIF, así la foto no queda acostada al perderlo.
@@ -36,18 +33,11 @@ function imagenLimpia(entrada) {
     .jpeg({ quality: CALIDAD_JPEG, mozjpeg: true })
 }
 
-// `entrada` puede ser una ruta o un Buffer. Devuelve el nombre del archivo
-// guardado dentro de `directorio`.
-async function guardarImagen(entrada, directorio) {
-  fs.mkdirSync(directorio, { recursive: true })
+// `entrada` puede ser una ruta o un Buffer. Devuelve el nombre con el que
+// quedó guardada en el almacén (disco o R2).
+async function guardarImagen(entrada, destino = almacen()) {
   const nombre = nombreNuevo(".jpg")
-  const destino = path.join(directorio, nombre)
-  try {
-    await imagenLimpia(entrada).toFile(destino)
-  } catch (err) {
-    fs.rmSync(destino, { force: true })
-    throw err
-  }
+  await destino.guardar(nombre, await imagenLimpia(entrada).toBuffer())
   return nombre
 }
 
@@ -69,15 +59,17 @@ function argumentosVideo(origen, destino) {
   return args
 }
 
-async function guardarVideo(origen, directorio, extension) {
-  fs.mkdirSync(directorio, { recursive: true })
-  const nombre = nombreNuevo(extension.toLowerCase())
-  const destino = path.join(directorio, nombre)
+// ffmpeg escribe la copia limpia en una carpeta temporal (fuera del proyecto:
+// OneDrive bloquea los archivos nuevos) y de ahí pasa al almacén.
+async function guardarVideo(origen, extension, destino = almacen()) {
+  const nombre = nombreNuevo(extension)
+  const carpeta = await fs.promises.mkdtemp(path.join(os.tmpdir(), "video-limpio-"))
   try {
-    await execFile(FFMPEG, argumentosVideo(origen, destino), { timeout: 180000 })
-  } catch (err) {
-    fs.rmSync(destino, { force: true })
-    throw err
+    const limpio = path.join(carpeta, nombre)
+    await execFile(FFMPEG, argumentosVideo(origen, limpio), { timeout: 180000 })
+    await destino.guardar(nombre, limpio)
+  } finally {
+    await fs.promises.rm(carpeta, { recursive: true, force: true })
   }
   return nombre
 }

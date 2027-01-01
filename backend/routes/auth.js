@@ -1,11 +1,9 @@
 const express = require("express")
-const fs = require("fs")
-const path = require("path")
 const bcrypt = require("bcryptjs")
 const jwt = require("jsonwebtoken")
 
 const usuariosRepo = require("../db/usuariosRepo")
-const { UPLOADS_DIR } = require("../config/rutas")
+const { almacen } = require("../services/almacen")
 const { requireAuth } = require("../middleware/auth")
 const { limiteLogin, limiteRegistro } = require("../middleware/seguridad")
 
@@ -56,17 +54,18 @@ router.post("/auth/registro", limiteRegistro, async (req, res) => {
     if (Buffer.byteLength(password) > MAX_PASSWORD) {
       return res.status(400).json({ error: `La contraseña no puede superar los ${MAX_PASSWORD} caracteres.` })
     }
-    if (usuariosRepo.buscarPorEmail(email)) {
+    if (await usuariosRepo.buscarPorEmail(email)) {
       return res.status(409).json({ error: "Ya existe una cuenta con ese email." })
     }
 
     const password_hash = await bcrypt.hash(password, 10)
     let usuario
     try {
-      usuario = usuariosRepo.crear({ nombre, email, password_hash })
+      usuario = await usuariosRepo.crear({ nombre, email, password_hash })
     } catch (err) {
-      // Dos registros simultáneos con el mismo email: gana el primero.
-      if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      // Dos registros simultáneos con el mismo email: gana el primero
+      // (23505 es el error de PostgreSQL por un valor repetido).
+      if (err.code === "23505") {
         return res.status(409).json({ error: "Ya existe una cuenta con ese email." })
       }
       throw err
@@ -84,13 +83,13 @@ router.post("/auth/login", limiteLogin, async (req, res) => {
     const email = textoDe(req.body?.email).trim().toLowerCase()
     const password = textoDe(req.body?.password)
 
-    const credenciales = email ? usuariosRepo.buscarPorEmail(email) : undefined
+    const credenciales = email ? await usuariosRepo.buscarPorEmail(email) : undefined
     const passwordOk = await bcrypt.compare(password, credenciales?.password_hash ?? HASH_FALSO)
     if (!credenciales || !passwordOk) {
       return res.status(401).json({ error: "Credenciales inválidas." })
     }
 
-    const usuario = usuariosRepo.buscarPorId(credenciales.id)
+    const usuario = await usuariosRepo.buscarPorId(credenciales.id)
     if (!usuario) return res.status(401).json({ error: "Credenciales inválidas." })
     const token = firmarToken(usuario)
     res.json({
@@ -112,14 +111,14 @@ router.get("/auth/me", requireAuth, (req, res) => {
 router.delete("/auth/cuenta", limiteLogin, requireAuth, async (req, res) => {
   try {
     const password = textoDe(req.body?.password)
-    const usuario = usuariosRepo.buscarPorId(req.usuario.id)
+    const usuario = await usuariosRepo.buscarPorId(req.usuario.id)
     const valida = await bcrypt.compare(password.slice(0, 200), usuario?.password_hash ?? HASH_FALSO)
     // 403 y no 401: una contraseña mal escrita no debe cerrar la sesión.
     if (!usuario || !password || !valida) {
       return res.status(403).json({ error: "La contraseña no es correcta." })
     }
 
-    const resultado = usuariosRepo.borrarCuenta(usuario.id)
+    const resultado = await usuariosRepo.borrarCuenta(usuario.id)
     if (resultado.error === "ultimo-admin") {
       return res.status(409).json({ error: "Sos el único administrador. Nombrá a otra persona como administradora antes de borrar tu cuenta." })
     }
@@ -127,7 +126,7 @@ router.delete("/auth/cuenta", limiteLogin, requireAuth, async (req, res) => {
 
     for (const nombre of resultado.archivos) {
       try {
-        fs.rmSync(path.join(UPLOADS_DIR, path.basename(nombre)), { force: true })
+        await almacen().borrar(nombre)
       } catch (err) {
         console.error(`No se pudo borrar ${nombre} de la cuenta borrada:`, err.message)
       }

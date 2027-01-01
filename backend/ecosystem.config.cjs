@@ -9,9 +9,9 @@ module.exports = {
       name: "analizador-baches",
       script: "server.js",
       cwd: __dirname,
-      // Una sola instancia: SQLite, los límites de pedidos y la caché de
-      // direcciones viven en este proceso. Para varias instancias primero hay
-      // que pasar a PostgreSQL y a un almacén compartido (Redis).
+      // Una sola instancia: la cola de análisis, los límites de pedidos y la
+      // caché de direcciones viven en este proceso. Para varias instancias
+      // habría que pasarlos a un almacén compartido (Redis).
       instances: 1,
       exec_mode: "fork",
       env: {

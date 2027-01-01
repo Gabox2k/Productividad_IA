@@ -6,15 +6,16 @@
   "scripts": {
     "instalar": "npm ci --ignore-scripts && npm rebuild ffmpeg-static",
     "test": "node --test",
-    "start": "node server.js"
+    "start": "node server.js",
+    "migrar": "node scripts/migrar-desde-sqlite.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1200.0",
     "axios": "^1.14.0",
     "bcryptjs": "^3.0.3",
-    "better-sqlite3": "^13.0.3",
     "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
@@ -24,10 +25,13 @@
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
     "node-fetch": "^3.3.2",
+    "pg": "^8.23.1",
     "sharp": "^0.35.3"
   },
   "allowScripts": {
-    "ffmpeg-static": true,
-    "better-sqlite3": false
+    "ffmpeg-static": true
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
   }
 }

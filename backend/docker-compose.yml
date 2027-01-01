@@ -1,0 +1,34 @@
+# PostgreSQL para el backend, en Docker.
+#   docker compose up -d      (desde la carpeta backend) la levanta y queda
+#                             arrancando sola cada vez que abre Docker Desktop
+#   docker compose ps         muestra si está andando
+#   docker compose down       la apaga (los datos se conservan)
+#
+# La clave sale de POSTGRES_PASSWORD en backend/.env, y el backend se conecta con
+#   DATABASE_URL=postgres://baches:<la misma clave>@127.0.0.1:5432/baches
+#
+# Los datos viven en el volumen "datos-postgres" de Docker, fuera de OneDrive.
+# "docker compose down -v" BORRA ese volumen con toda la base.
+services:
+  postgres:
+    image: postgres:17
+    # "always": vuelve a arrancar con Docker Desktop aunque se la haya detenido
+    # antes (con "unless-stopped" quedaba apagada después de reiniciar la PC).
+    restart: always
+    environment:
+      POSTGRES_DB: baches
+      POSTGRES_USER: baches
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definí POSTGRES_PASSWORD en backend/.env}
+    # Solo desde esta PC: nadie de la red entra directo a la base.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - datos-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U baches -d baches"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  datos-postgres:

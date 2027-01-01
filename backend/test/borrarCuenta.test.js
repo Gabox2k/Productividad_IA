@@ -7,6 +7,8 @@ const bcrypt = require("bcryptjs")
 const express = require("express")
 const jwt = require("jsonwebtoken")
 
+process.env.DATABASE_URL = "pglite:memoria"
+
 test("cada persona puede borrar su cuenta y se lleva sus datos", async (t) => {
   const raiz = fs.mkdtempSync(path.join(os.tmpdir(), "prueba-borrar-cuenta-"))
   const anteriores = { DATA_DIR: process.env.DATA_DIR, UPLOADS_DIR: process.env.UPLOADS_DIR, JWT_SECRET: process.env.JWT_SECRET }
@@ -17,7 +19,7 @@ test("cada persona puede borrar su cuenta y se lleva sus datos", async (t) => {
       servidor.closeAllConnections()
       await new Promise((resolve) => servidor.close(resolve))
     }
-    if (db?.open) db.close()
+    await db?.cerrar()
     for (const [clave, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete process.env[clave]
       else process.env[clave] = valor
@@ -30,7 +32,7 @@ test("cada persona puede borrar su cuenta y se lleva sus datos", async (t) => {
   const codigo = path.join(raiz, "codigo")
   for (const archivo of [
     "config/rutas.js", "db/database.js", "db/usuariosRepo.js",
-    "middleware/auth.js", "middleware/seguridad.js", "routes/auth.js",
+    "middleware/auth.js", "middleware/seguridad.js", "routes/auth.js", "services/almacen.js",
   ]) {
     fs.mkdirSync(path.dirname(path.join(codigo, archivo)), { recursive: true })
     fs.copyFileSync(path.join(backend, archivo), path.join(codigo, archivo))
@@ -43,24 +45,25 @@ test("cada persona puede borrar su cuenta y se lleva sus datos", async (t) => {
 
   db = require(path.join(codigo, "db/database.js"))
   const hash = bcrypt.hashSync("clave-secreta", 4)
-  const crearUsuario = db.prepare("INSERT INTO usuarios (nombre, email, password_hash, rol) VALUES (?, ?, ?, ?) RETURNING *")
-  const admin = crearUsuario.get("Administración", "admin@example.test", hash, "admin")
-  const vecina = crearUsuario.get("Ana", "ana@example.test", hash, "usuario")
-  const trabajador = crearUsuario.get("Beto", "beto@example.test", hash, "trabajador")
+  const crearUsuario = (...datos) => db.uno("INSERT INTO usuarios (nombre, email, password_hash, rol) VALUES ($1, $2, $3, $4) RETURNING *", datos)
+  const admin = await crearUsuario("Administración", "admin@example.test", hash, "admin")
+  const vecina = await crearUsuario("Ana", "ana@example.test", hash, "usuario")
+  const trabajador = await crearUsuario("Beto", "beto@example.test", hash, "trabajador")
 
-  const crearReporte = db.prepare(`
+  const crearReporte = async (...datos) => (await db.uno(`
     INSERT INTO reportes_baches (usuario_id, archivo_path, archivo_tipo, direccion, latitud, longitud, comentario_incidente, analisis_estado)
-    VALUES (?, ?, 'imagen', 'Calle 1', -25.3, -57.6, ?, ?) RETURNING id
-  `)
-  const publicado = crearReporte.get(vecina.id, "publicado.jpg", "Casi me caigo", "listo").id
-  const enCola = crearReporte.get(vecina.id, "en-cola.jpg", null, "pendiente").id
-  const ajeno = crearReporte.get(admin.id, "ajeno.jpg", null, "listo").id
+    VALUES ($1, $2, 'imagen', 'Calle 1', -25.3, -57.6, $3, $4) RETURNING id
+  `, datos)).id
+  const publicado = await crearReporte(vecina.id, "publicado.jpg", "Casi me caigo", "listo")
+  const enCola = await crearReporte(vecina.id, "en-cola.jpg", null, "pendiente")
+  const ajeno = await crearReporte(admin.id, "ajeno.jpg", null, "listo")
   for (const nombre of ["publicado.jpg", "en-cola.jpg", "ajeno.jpg"]) {
     fs.writeFileSync(path.join(process.env.UPLOADS_DIR, nombre), "foto")
   }
-  db.prepare("UPDATE reportes_baches SET estado = 'reparado', reparado_por = ?, reparacion_ronda = 1 WHERE id = ?").run(trabajador.id, ajeno)
-  db.prepare("UPDATE reportes_baches SET en_progreso_por = ?, en_progreso_hasta = datetime('now', '+5 minutes') WHERE id = ?").run(trabajador.id, publicado)
-  db.prepare("INSERT INTO votos_reparacion (reporte_id, ronda, usuario_id, voto) VALUES (?, 1, ?, 'reparado')").run(ajeno, vecina.id)
+  await db.query("UPDATE reportes_baches SET estado = 'reparado', reparado_por = $1, reparacion_ronda = 1 WHERE id = $2", [trabajador.id, ajeno])
+  await db.query("UPDATE reportes_baches SET en_progreso_por = $1, en_progreso_hasta = now() + interval '5 minutes' WHERE id = $2", [trabajador.id, publicado])
+  await db.query("INSERT INTO votos_reparacion (reporte_id, ronda, usuario_id, voto) VALUES ($1, 1, $2, 'reparado')", [ajeno, vecina.id])
+  const existe = async (id) => Boolean(await db.uno("SELECT 1 FROM usuarios WHERE id = $1", [id]))
 
   const app = express()
   app.use(express.json())
@@ -76,31 +79,31 @@ test("cada persona puede borrar su cuenta y se lleva sus datos", async (t) => {
 
   // Sin la contraseña correcta no se borra nada (y la sesión sigue).
   assert.equal((await borrar(vecina, "otra-clave")).status, 403)
-  assert.ok(db.prepare("SELECT 1 FROM usuarios WHERE id = ?").get(vecina.id))
+  assert.ok(await existe(vecina.id))
 
   assert.equal((await borrar(vecina, "clave-secreta")).status, 200)
-  assert.equal(db.prepare("SELECT 1 FROM usuarios WHERE id = ?").get(vecina.id), undefined)
+  assert.equal(await existe(vecina.id), false)
   // El reporte que todavía no estaba en el mapa se borra con su foto.
-  assert.equal(db.prepare("SELECT 1 FROM reportes_baches WHERE id = ?").get(enCola), undefined)
+  assert.equal(await db.uno("SELECT 1 FROM reportes_baches WHERE id = $1", [enCola]), undefined)
   assert.ok(!fs.existsSync(path.join(process.env.UPLOADS_DIR, "en-cola.jpg")))
   // El publicado sigue, sin datos de la vecina.
-  const anonimo = db.prepare("SELECT r.comentario_incidente, u.nombre, u.email FROM reportes_baches r JOIN usuarios u ON u.id = r.usuario_id WHERE r.id = ?").get(publicado)
+  const anonimo = await db.uno("SELECT r.comentario_incidente, u.nombre, u.email FROM reportes_baches r JOIN usuarios u ON u.id = r.usuario_id WHERE r.id = $1", [publicado])
   assert.deepEqual({ ...anonimo }, { comentario_incidente: null, nombre: "Cuenta eliminada", email: "cuentas-borradas@baches.local" })
   assert.ok(fs.existsSync(path.join(process.env.UPLOADS_DIR, "publicado.jpg")))
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM votos_reparacion").get().n, 0)
+  assert.equal((await db.uno("SELECT COUNT(*)::int AS n FROM votos_reparacion")).n, 0)
   // Su sesión deja de valer.
   const me = await fetch(`${base}/auth/me`, { headers: { Authorization: `Bearer ${token(vecina)}` } })
   assert.equal(me.status, 401)
 
   // El trabajador: su reparación queda registrada de forma anónima y suelta el bache en progreso.
   assert.equal((await borrar(trabajador, "clave-secreta")).status, 200)
-  const reparado = db.prepare("SELECT u.nombre FROM reportes_baches r JOIN usuarios u ON u.id = r.reparado_por WHERE r.id = ?").get(ajeno)
+  const reparado = await db.uno("SELECT u.nombre FROM reportes_baches r JOIN usuarios u ON u.id = r.reparado_por WHERE r.id = $1", [ajeno])
   assert.equal(reparado.nombre, "Cuenta eliminada")
-  assert.equal(db.prepare("SELECT en_progreso_por FROM reportes_baches WHERE id = ?").get(publicado).en_progreso_por, null)
+  assert.equal((await db.uno("SELECT en_progreso_por FROM reportes_baches WHERE id = $1", [publicado])).en_progreso_por, null)
 
   // El único administrador no puede dejar la app sin administración.
   assert.equal((await borrar(admin, "clave-secreta")).status, 409)
-  assert.ok(db.prepare("SELECT 1 FROM usuarios WHERE id = ?").get(admin.id))
+  assert.ok(await existe(admin.id))
 
   // Nadie puede entrar con la cuenta anónima.
   const login = await fetch(`${base}/auth/login`, {

@@ -6,7 +6,8 @@ Sistema web para el reporte ciudadano de baches en la vía pública. El vecino s
 
 ## Arquitectura / Stack
 
-- **Backend:** Node.js + Express 5, SQLite (better-sqlite3), JWT para autenticación.
+- **Backend:** Node.js + Express 5, PostgreSQL (en Docker), JWT para autenticación.
+- **Fotos y videos:** Cloudflare R2 (o una carpeta local si R2 no está configurado).
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS, React Router, Leaflet/React-Leaflet para el mapa.
 - **IA de visión:** [Ollama](https://ollama.com) local (modelo `llava`) para analizar fotos de baches.
 - **Geocodificación:** [Nominatim](https://nominatim.openstreetmap.org) (OpenStreetMap), sin necesidad de API key.
@@ -17,9 +18,10 @@ Sistema web para el reporte ciudadano de baches en la vía pública. El vecino s
 ```
 backend/
   db/
-    database.js        # Esquema SQLite (usuarios, reportes_baches)
+    database.js        # Conexión a PostgreSQL y esquema (usuarios, reportes_baches, votos_reparacion)
     usuariosRepo.js
     reportesRepo.js
+    importar.js        # Carga datos completos en una base vacía (migración y restauración)
   middleware/auth.js    # requireAuth / requireAdmin (JWT)
   routes/
     auth.js             # /api/auth/registro, /login, /me
@@ -29,12 +31,15 @@ backend/
     bacheService.js     # Análisis con Ollama/LLaVA + extracción de frames de video
     geoService.js        # Geocodificación (Nominatim) y rutas (OSRM), con caché y 1 consulta/s
     archivosService.js   # Guarda fotos y videos sin metadatos
+    almacen.js           # Dónde están las fotos: Cloudflare R2 o una carpeta local
     respaldo.js          # Respaldo diario de la base y las fotos
   scripts/
     crear-admin.js       # Promueve una cuenta existente a rol admin
     respaldar.js         # Respaldo manual
+    restaurar.js         # Restaura un respaldo en una base vacía
+    migrar-desde-sqlite.js # Pasa la base SQLite anterior y sus fotos a PostgreSQL y R2
     limpiar-metadatos.js # Quita metadatos de archivos guardados antes
-  data/, uploads_baches/  # Base y fotos, si no se configuran otras carpetas
+  docker-compose.yml     # PostgreSQL 17 en Docker
   server.js
 
 frontend/
@@ -62,7 +67,8 @@ frontend/
 
 ## Requisitos previos
 
-- Node.js 18+
+- Node.js 24 (como mínimo 22.13, que trae el SQLite que usa la migración)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), para PostgreSQL
 - [Ollama](https://ollama.com) corriendo localmente con el modelo `llava` descargado:
   ```bash
   ollama pull llava
@@ -73,8 +79,11 @@ frontend/
 ## Instalación y uso en desarrollo
 
 ```bash
-# Backend (puerto 5000)
+# Base de datos (una sola vez; después arranca sola con Docker Desktop)
 cd backend
+docker compose up -d
+
+# Backend (puerto 5000)
 npm run instalar   # en vez de npm install: ver abajo
 npm start
 
@@ -86,7 +95,9 @@ npm run dev
 
 Abrí `http://localhost:5173` en el navegador.
 
-`npm run instalar` instala las dependencias del backend sin compilar `better-sqlite3` (el paquete ya trae el binario para Windows, Linux y macOS; compilarlo exige Visual Studio Build Tools en Windows) y después prepara `ffmpeg-static`, que descarga su ejecutable. `npm test` corre los tests del backend.
+Antes de `docker compose up -d` hace falta `backend/.env` con `POSTGRES_PASSWORD` y `DATABASE_URL` (ver «Base de datos»). La primera vez que el servidor se conecta, crea las tablas.
+
+`npm run instalar` instala las dependencias del backend sin correr scripts de instalación y después prepara `ffmpeg-static`, que descarga su ejecutable. `npm test` corre los tests del backend; usan [PGlite](https://pglite.dev) (PostgreSQL en memoria), así que no necesitan Docker.
 
 ### Producción con pm2
 
@@ -99,7 +110,7 @@ pm2 save                            # recordar los procesos para el próximo arr
 pm2 logs analizador-baches          # ver el log
 ```
 
-[backend/ecosystem.config.cjs](backend/ecosystem.config.cjs) reinicia el servidor si se cae o si pasa de 1 GB de memoria. Ante un error no capturado, el servidor lo registra, se apaga en orden (termina los pedidos en curso y cierra la base) y pm2 lo vuelve a levantar. En producción `JWT_SECRET` es obligatoria: sin ella el servidor no arranca. Se corre una sola instancia porque SQLite, los límites de pedidos y la caché viven en el proceso. Para que pm2 arranque con Windows hace falta un servicio, por ejemplo con [pm2-installer](https://github.com/jessety/pm2-installer).
+[backend/ecosystem.config.cjs](backend/ecosystem.config.cjs) reinicia el servidor si se cae o si pasa de 1 GB de memoria. Ante un error no capturado, el servidor lo registra, se apaga en orden (termina los pedidos en curso y cierra la base) y pm2 lo vuelve a levantar. En producción `JWT_SECRET` es obligatoria: sin ella el servidor no arranca. Se corre una sola instancia porque la cola de análisis, los límites de pedidos y la caché viven en el proceso. Si PostgreSQL no responde al arrancar, el servidor avisa y se cierra, y pm2 lo vuelve a intentar. Para que pm2 arranque con Windows hace falta un servicio, por ejemplo con [pm2-installer](https://github.com/jessety/pm2-installer).
 
 `GET /api/salud` responde 200 si el servidor y la base funcionan (y 503 si no), e informa si Ollama tiene el modelo disponible. Sirve para un monitor externo como UptimeRobot.
 
@@ -112,10 +123,13 @@ Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workfl
 | Variable | Para qué sirve |
 |----------|----------------|
 | `JWT_SECRET` | Clave para firmar las sesiones. Sin ella se genera una temporal y las sesiones se pierden al reiniciar. |
-| `DATA_DIR` | Carpeta de la base `app.db` (por defecto `backend/data`). |
-| `UPLOADS_DIR` | Carpeta de las fotos y videos (por defecto `backend/uploads_baches`). |
+| `DATABASE_URL` | Dirección de PostgreSQL, por ejemplo `postgres://baches:<clave>@127.0.0.1:5432/baches`. Obligatoria. |
+| `POSTGRES_PASSWORD` | Clave de la base que crea `docker-compose.yml`; la misma que va en `DATABASE_URL`. |
+| `R2_BUCKET`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Bucket de Cloudflare R2 para las fotos y videos. Sin `R2_BUCKET` se guardan en `UPLOADS_DIR`. `R2_ENDPOINT` reemplaza a `R2_ACCOUNT_ID` para otro servicio compatible con S3. |
+| `UPLOADS_DIR` | Carpeta de las fotos y videos si no se usa R2 (por defecto `backend/uploads_baches`). |
+| `DATA_DIR` | Dónde está la base SQLite anterior (`app.db`), para migrarla (por defecto `backend/data`). |
 | `TEMP_DIR` | Subidas en curso mientras se analizan (por defecto, la carpeta temporal del sistema). |
-| `BACKUP_DIR` | Si se define, el servidor respalda la base y las fotos al arrancar y una vez por día, y conserva las últimas 14 copias de la base. Una foto borrada del servidor (por ejemplo, rechazada por la IA) se borra también del respaldo 14 días después. |
+| `BACKUP_DIR` | Si se define, el servidor respalda la base (un JSON con todas las tablas) y las fotos al arrancar y una vez por día, y conserva las últimas 14 copias de la base. Una foto borrada del servidor (por ejemplo, rechazada por la IA) se borra también del respaldo 14 días después. |
 | `PORT` | Puerto del servidor (por defecto 5000). |
 | `HOST` | Interfaz donde escucha. Con un túnel o proxy en la misma máquina, `127.0.0.1` evita que se entre al puerto sin HTTPS. |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | Dónde corre Ollama y qué modelo usa (por defecto `http://localhost:11434` y `llava`). |
@@ -125,7 +139,55 @@ Cada push a `main` y cada pull request corren en GitHub Actions ([.github/workfl
 | `COLA_MAXIMA` | Reportes que pueden esperar el análisis de la IA a la vez (por defecto 200); con la cola llena se pide reintentar más tarde. |
 | `NOMINATIM_USER_AGENT` | Identificación del despliegue ante Nominatim. |
 
-**No guardes la base ni las fotos en una carpeta sincronizada** (OneDrive, Dropbox, Google Drive): la sincronización bloquea y copia los archivos mientras se escriben y puede corromper la base SQLite. Poné `DATA_DIR` y `UPLOADS_DIR` en una carpeta local (por ejemplo `C:\Users\<usuario>\AppData\Local\AnalizadorBaches\`) y, si querés una copia en la nube, apuntá `BACKUP_DIR` a la carpeta sincronizada: los respaldos son archivos terminados y se sincronizan sin problema. `node scripts/respaldar.js` hace un respaldo en el momento.
+**No guardes las fotos en una carpeta sincronizada** (OneDrive, Dropbox, Google Drive) si usás `UPLOADS_DIR`: la sincronización bloquea y copia los archivos mientras se escriben. La base de Docker ya vive fuera de esas carpetas, en un volumen de Docker. Si querés una copia en la nube, apuntá `BACKUP_DIR` a la carpeta sincronizada: los respaldos son archivos terminados y se sincronizan sin problema. `node scripts/respaldar.js` hace un respaldo en el momento.
+
+### Base de datos
+
+PostgreSQL corre en Docker con [backend/docker-compose.yml](backend/docker-compose.yml). En `backend/.env`:
+
+```
+POSTGRES_PASSWORD=<una clave larga, solo letras y números>
+DATABASE_URL=postgres://baches:<la misma clave>@127.0.0.1:5432/baches
+```
+
+Para generar la clave: `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`. Después, desde `backend`: `docker compose up -d`. La base escucha solo en esta PC (`127.0.0.1`) y sus datos quedan en el volumen `datos-postgres`. `docker compose down` la apaga sin borrar nada; `docker compose down -v` **borra la base**.
+
+Para desarrollar sin Docker, `DATABASE_URL=pglite:C:\ruta\a\una\carpeta` usa PGlite, una versión de PostgreSQL que guarda la base en esa carpeta. Sirve para probar, no para producción.
+
+### Fotos en Cloudflare R2
+
+1. En el panel de Cloudflare, **R2 → Create bucket** (por ejemplo `analizador-baches`). No hace falta activar el acceso público: el servidor sirve las fotos en `/archivos-baches/…`, así las de los reportes rechazados nunca quedan expuestas.
+2. **R2 → Manage API tokens → Create API token**, con permiso *Object Read & Write* solo para ese bucket.
+3. En `backend/.env`:
+   ```
+   R2_BUCKET=analizador-baches
+   R2_ACCOUNT_ID=<el Account ID que muestra R2>
+   R2_ACCESS_KEY_ID=<Access Key ID del token>
+   R2_SECRET_ACCESS_KEY=<Secret Access Key del token>
+   ```
+
+Si falta alguna de las claves, el servidor dice cuál y no arranca.
+
+### Migración desde SQLite
+
+La versión anterior guardaba la base en `DATA_DIR/app.db` y las fotos en `UPLOADS_DIR`. Con PostgreSQL andando, R2 configurado y las dos variables viejas todavía en `backend/.env`, desde `backend`:
+
+```bash
+node scripts/limpiar-metadatos.js --aplicar   # opcional: limpia fotos guardadas antes de la limpieza automática
+node scripts/migrar-desde-sqlite.js --probar  # revisa todo sin escribir nada
+node scripts/migrar-desde-sqlite.js           # sube las fotos a R2 y copia la base
+```
+
+`--base <ruta a app.db>` y `--fotos <carpeta>` permiten usar otras rutas, por ejemplo una copia traída de otra PC. La base SQLite no se modifica. PostgreSQL tiene que estar vacía: si algo falla, no queda nada escrito en ella, y al repetir, las fotos ya subidas se saltean. Los id, las contraseñas y las sesiones se conservan, así que nadie tiene que volver a iniciar sesión.
+
+### Restaurar un respaldo
+
+```bash
+node scripts/restaurar.js <BACKUP_DIR>/base/app-<fecha>.json --probar
+node scripts/restaurar.js <BACKUP_DIR>/base/app-<fecha>.json
+```
+
+Carga el respaldo en una base vacía y sube las fotos desde la carpeta `archivos` del mismo respaldo (`--fotos <carpeta>` para usar otra). Para empezar de cero con Docker: `docker compose down -v` y `docker compose up -d`.
 
 ### Política de privacidad
 
@@ -160,7 +222,7 @@ El Worker usa Gemma en Workers AI y comparte los criterios de peligrosidad con e
 
 #### Reportes de GitHub Pages en el servidor local
 
-El Worker guarda en un Durable Object (`Buzon`) cada reporte de Pages en el que detectó un bache. Al arrancar con `npm start`, el backend revisa ese buzón cada 30 segundos, copia los reportes nuevos a la base (`DATA_DIR`) con su foto y los borra del buzón. Quedan a nombre de la cuenta «Vecinos (GitHub Pages)», con estado pendiente, y los trabajadores los ven en el mapa como cualquier otro reporte. El buzón acepta hasta 300 reportes sin copiar.
+El Worker guarda en un Durable Object (`Buzon`) cada reporte de Pages en el que detectó un bache. Al arrancar con `npm start`, el backend revisa ese buzón cada 30 segundos, copia los reportes nuevos a la base con su foto y los borra del buzón. Quedan a nombre de la cuenta «Vecinos (GitHub Pages)», con estado pendiente, y los trabajadores los ven en el mapa como cualquier otro reporte. El buzón acepta hasta 300 reportes sin copiar.
 
 La sincronización usa una clave compartida. Generá una, cargala en el Worker y agregá las dos variables a `backend/.env`:
 

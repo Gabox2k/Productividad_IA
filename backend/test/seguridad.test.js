@@ -6,6 +6,8 @@ const bcrypt = require("bcryptjs")
 const express = require("express")
 const sharp = require("sharp")
 
+process.env.DATABASE_URL = "pglite:memoria"
+
 // Limpieza en orden inverso (servidor, base y recién después la carpeta):
 // Windows no deja borrar la carpeta con la base todavía abierta.
 function limpiezas(t) {
@@ -45,9 +47,10 @@ test("el registro valida los datos y el login frena la fuerza bruta", async (t) 
   const alFinal = limpiezas(t)
   const copia = copiaAislada(alFinal, ".prueba-seguridad-auth-", [
     "config/rutas.js", "db/database.js", "db/usuariosRepo.js", "middleware/auth.js", "middleware/seguridad.js", "routes/auth.js",
+    "services/almacen.js",
   ])
   const db = require(path.join(copia, "db/database.js"))
-  alFinal(() => db.close())
+  alFinal(() => db.cerrar())
   const app = express()
   app.use(express.json())
   app.use("/api", require(path.join(copia, "routes/auth.js")))
@@ -82,13 +85,14 @@ test("la foto de una reparación solo se acepta si es una imagen segura", async 
   const copia = copiaAislada(alFinal, ".prueba-seguridad-fotos-", [
     "config/rutas.js", "db/database.js", "db/usuariosRepo.js", "db/reportesRepo.js", "middleware/auth.js", "middleware/seguridad.js",
     "routes/auth.js", "routes/baches.js", "services/bacheService.js", "services/archivosService.js", "services/criteriosBache.cjs", "services/geoService.js", "services/colaAnalisis.js",
+    "services/almacen.js",
   ])
   process.env.TEMP_DIR = path.join(copia, "subidas")
   const db = require(path.join(copia, "db/database.js"))
-  alFinal(() => db.close())
+  alFinal(() => db.cerrar())
   const hash = bcrypt.hashSync("prueba-123", 4)
-  db.prepare("INSERT INTO usuarios (nombre, email, password_hash, rol) VALUES ('T', 't@example.test', ?, 'trabajador')").run(hash)
-  const reporte = require(path.join(copia, "db/reportesRepo.js")).crear({
+  await db.query("INSERT INTO usuarios (nombre, email, password_hash, rol) VALUES ('T', 't@example.test', $1, 'trabajador')", [hash])
+  const reporte = await require(path.join(copia, "db/reportesRepo.js")).crear({
     usuario_id: 1, archivo_path: "x.jpg", archivo_tipo: "imagen", direccion: "Calle", latitud: -25, longitud: -57,
     nivel_peligro: 5, categoria: "MEDIO", dimension_estimada: null, profundidad_estimada: null,
     ubicacion_en_via: null, descripcion: null, riesgos: null, recomendacion: null,

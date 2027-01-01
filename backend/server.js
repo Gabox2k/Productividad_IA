@@ -25,8 +25,9 @@ const authRouter = require("./routes/auth")
 const bachesRouter = require("./routes/baches")
 const usuariosRouter = require("./routes/usuarios")
 const { iniciarSincronizacionPages } = require("./services/sincronizacionPages")
-const { cabecerasSeguridad, cabecerasArchivosSubidos } = require("./middleware/seguridad")
-const { UPLOADS_DIR, DATA_DIR } = require("./config/rutas")
+const { cabecerasSeguridad } = require("./middleware/seguridad")
+const db = require("./db/database")
+const { almacen } = require("./services/almacen")
 const { iniciarRespaldos } = require("./services/respaldo")
 const { estadoDeSalud } = require("./services/salud")
 const { cola } = require("./services/colaAnalisis")
@@ -60,12 +61,16 @@ app.use(express.urlencoded({ extended: false, limit: "100kb" }))
 const FRONTEND_DIST = path.join(__dirname, "../frontend/dist")
 app.use(express.static(FRONTEND_DIST))
 
-// Servir las fotos/videos persistidos de los reportes de baches
-app.use("/archivos-baches", express.static(UPLOADS_DIR, {
-  dotfiles: "deny",
-  index: false,
-  setHeaders: cabecerasArchivosSubidos,
-}))
+// Servir las fotos/videos de los reportes (desde el disco o desde R2, según
+// backend/.env). Si falta la configuración de R2, el servidor no arranca.
+let archivos
+try {
+  archivos = almacen()
+} catch (err) {
+  console.error(err.message)
+  process.exit(1)
+}
+app.use("/archivos-baches", archivos.servir)
 
 // Chequeo de salud para pm2, Cloudflare o un monitor externo (UptimeRobot,
 // etc.): 200 si el servidor y la base responden, 503 si no.
@@ -109,15 +114,27 @@ const PORT = Number(process.env.PORT) || 5000
 // nadie entra directo al puerto saltándose el HTTPS.
 const HOST = process.env.HOST?.trim() || undefined
 
-const servidor = app.listen(PORT, HOST, () => {
-  console.log(`Servidor iniciado en http://${HOST || "localhost"}:${PORT}${EN_PRODUCCION ? " (producción)" : ""}`)
-  console.log(`Base de datos en ${DATA_DIR} · archivos en ${UPLOADS_DIR}`)
-  iniciarSincronizacionPages()
-  iniciarRespaldos()
-  cola().iniciar()
-  // Avisa a pm2 (wait_ready) que ya acepta pedidos.
-  process.send?.("ready")
-})
+let servidor = null
+
+// Primero la base (crea las tablas si es la primera vez); recién después se
+// aceptan pedidos. Sin base, no tiene sentido arrancar: pm2 lo reintenta.
+db.listo
+  .then(() => {
+    servidor = app.listen(PORT, HOST, () => {
+      console.log(`Servidor iniciado en http://${HOST || "localhost"}:${PORT}${EN_PRODUCCION ? " (producción)" : ""}`)
+      console.log(`Base de datos: ${db.descripcion} · archivos en ${archivos.descripcion}`)
+      iniciarSincronizacionPages()
+      iniciarRespaldos()
+      cola().iniciar()
+      // Avisa a pm2 (wait_ready) que ya acepta pedidos.
+      process.send?.("ready")
+    })
+  })
+  .catch((err) => {
+    console.error(`No se pudo conectar con la base (${db.descripcion}): ${err.message}`)
+    console.error("¿Está corriendo PostgreSQL? Con Docker: docker compose up -d (en la carpeta backend).")
+    process.exit(1)
+  })
 
 // Apagado ordenado: deja terminar los pedidos en curso (hasta 10 s), cierra la
 // base y sale. Lo usan pm2 al reiniciar y Ctrl+C.
@@ -130,14 +147,16 @@ function apagar(motivo, codigo = 0) {
   cola().detener()
   const forzar = setTimeout(() => process.exit(codigo), 10000)
   forzar.unref()
-  servidor.close(() => {
+  const cerrarBase = async () => {
     try {
-      require("./db/database").close()
+      await db.cerrar()
     } catch (err) {
       console.error("No se pudo cerrar la base:", err)
     }
     process.exit(codigo)
-  })
+  }
+  if (!servidor) return cerrarBase()
+  servidor.close(cerrarBase)
   servidor.closeIdleConnections()
 }
 

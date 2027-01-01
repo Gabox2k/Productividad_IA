@@ -5,21 +5,33 @@
 require("dotenv").config({ path: require("path").join(__dirname, "../.env"), quiet: true })
 const usuariosRepo = require("../db/usuariosRepo")
 
-const email = process.argv[2]
-
-if (!email) {
-  console.error("Uso: node scripts/crear-admin.js <email>")
-  process.exit(1)
+// Devuelve el código de salida del script.
+async function crearAdmin(email, registrar = console) {
+  if (!email) {
+    registrar.error("Uso: node scripts/crear-admin.js <email>")
+    return 1
+  }
+  const usuario = await usuariosRepo.buscarPorEmail(email)
+  if (!usuario) {
+    registrar.error(`No existe ninguna cuenta con el email "${email}". El usuario debe registrarse primero.`)
+    return 1
+  }
+  await usuariosRepo.promoverAdmin(email)
+  registrar.log(`Listo: "${email}" ahora es admin.`)
+  if (usuario.rol !== "admin") {
+    registrar.log("Las sesiones anteriores se invalidaron. Volvé a iniciar sesión con el nuevo rol.")
+  }
+  return 0
 }
 
-const usuario = usuariosRepo.buscarPorEmail(email)
-if (!usuario) {
-  console.error(`No existe ninguna cuenta con el email "${email}". El usuario debe registrarse primero.`)
-  process.exit(1)
+if (require.main === module) {
+  crearAdmin(process.argv[2])
+    .then((codigo) => { process.exitCode = codigo })
+    .catch((err) => {
+      console.error("No se pudo promover la cuenta:", err.message)
+      process.exitCode = 1
+    })
+    .finally(() => require("../db/database").cerrar())
 }
 
-usuariosRepo.promoverAdmin(email)
-console.log(`Listo: "${email}" ahora es admin.`)
-if (usuario.rol !== "admin") {
-  console.log("Las sesiones anteriores se invalidaron. Volvé a iniciar sesión con el nuevo rol.")
-}
+module.exports = { crearAdmin }

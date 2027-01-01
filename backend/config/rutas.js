@@ -1,12 +1,12 @@
-// Dónde guarda el backend sus datos. Por defecto, dentro de la carpeta del
-// proyecto; en producción conviene que estén fuera de carpetas sincronizadas
-// (OneDrive, Dropbox): la sincronización bloquea y copia los archivos mientras
-// se escriben y puede corromper la base SQLite.
+// Carpetas que usa el backend. La base está en PostgreSQL (DATABASE_URL) y las
+// fotos, en R2 si está configurado; si no, en UPLOADS_DIR. Conviene que estas
+// carpetas estén fuera de carpetas sincronizadas (OneDrive, Dropbox): la
+// sincronización bloquea y copia los archivos mientras se escriben.
 //
 // Variables de backend/.env (rutas absolutas):
-//   DATA_DIR     base de datos (app.db)
-//   UPLOADS_DIR  fotos y videos de los reportes
-//   TEMP_DIR     subidas en curso, mientras se analizan
+//   DATA_DIR     dónde estaba la base SQLite anterior (app.db), para migrarla
+//   UPLOADS_DIR  fotos y videos de los reportes, si no se usa R2
+//   TEMP_DIR     subidas en curso, mientras se procesan
 //   BACKUP_DIR   respaldos diarios (opcional; sin ella no se respalda)
 const os = require("os")
 const path = require("path")
